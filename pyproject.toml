@@ -36,6 +36,10 @@ packages = ["llmao"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests", "analysis/tests"]
+markers = [
+  # The pre-push hook runs `-m "not ci_only"`; CI (build.yml) runs everything.
+  "ci_only: too slow for the pre-push run; exercises a heavy external component, not llmao code",
+]
 
 [tool.ruff]
 line-length = 120

@@ -96,6 +96,9 @@ def mock_backend_url():
     server.shutdown()
 
 
+# CI only: this boots LiteLLM's proxy in-process, 22 s for the pair, and no llmao
+# code is in the loop. It can only fail when the LiteLLM pin moves.
+@pytest.mark.ci_only
 @pytest.mark.parametrize("enable_thinking", [True, False])
 def test_chat_template_kwargs_enable_thinking_survives_proxy_http(mock_backend_url, enable_thinking):
     """End-to-end verification: chat_template_kwargs.enable_thinking survives proxy HTTP forwarding."""

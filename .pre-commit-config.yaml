@@ -57,9 +57,10 @@ repos:
       always_run: true
     # The suite is fast, but not as fast as the hooks above, so it runs on push
     # rather than every commit. Enable it with `prek install --hook-type pre-push`.
+    # Tests marked ci_only (see pyproject.toml) are left to CI, which runs everything.
     - id: pytest
       name: Run the test suite
-      entry: uv run pytest -q
+      entry: uv run pytest -q -m "not ci_only"
       language: system
       stages: [pre-push]
       pass_filenames: false
