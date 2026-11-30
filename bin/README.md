@@ -37,10 +37,10 @@ an omission looks like a pass:
 
 ```
 DIRECT -- one 8-token completion per rental, bypassing LiteLLM
-  PASS  qwen3.8-27b/qwen3.8-27b 103.196.86.105:15602  1.2s  ok
-  PASS  gemma4-26b/gemma4-26b 80.188.223.202:12711  0.9s  empty content, finish=length
-  FAIL  qwen3-8b/qwen3-8b-b 142.189.180.247:51310  120.0s  TimeoutError: timed out
-  skip  qwen3-8b/qwen3-8b-c 99.29.94.155:8002
+  PASS  qwen3.8-27b/qwen3.8-27b 192.168.1.105:15602  1.2s  ok
+  PASS  gemma4-26b/gemma4-26b 192.168.1.202:12711  0.9s  empty content, finish=length
+  FAIL  qwen3-8b/qwen3-8b-b 192.168.1.247:51310  120.0s  TimeoutError: timed out
+  skip  qwen3-8b/qwen3-8b-c 192.168.1.155:8002
           no public port: nothing has mapped its listen port, so it is
           unreachable from outside the rental
 ```
@@ -67,11 +67,11 @@ Each disagreement is a failure mode none of the three shows alone:
 
 ```
 model          label          rental                       src  rt  vllm      ctx    kv        auth  run  wt
-gemma4-26b     gemma4-26b     80.188.223.202:12711       CL   1    up   131072   40%      shared    2   0
-qwen3-8b       (orphan)       175.155.64.248:19231       -L   1  down        ·     · unreachable    ·   ·
-qwen3-8b       qwen3-8b-a     213.173.110.78:18490       CL   2    up        ·   60%         401    4   1
-qwen3-8b       qwen3-8b-b     142.189.180.247:51310      C-   0    up    40960   46%     derived    2   0
-qwen3-8b-c     qwen3-8b       99.29.94.155:8001*         C-   0  down        ·     ·     no port    ·   ·
+gemma4-26b     gemma4-26b     192.168.1.202:12711        CL   1    up   131072   40%      shared    2   0
+qwen3-8b       (orphan)       192.168.1.248:19231        -L   1  down        ·     · unreachable    ·   ·
+qwen3-8b       qwen3-8b-a     192.168.1.78:18490         CL   2    up        ·   60%         401    4   1
+qwen3-8b       qwen3-8b-b     192.168.1.247:51310        C-   0    up    40960   46%     derived    2   0
+qwen3-8b-c     qwen3-8b       192.168.1.155:8001*        C-   0  down        ·     ·     no port    ·   ·
 ```
 
 `src` is `C` for in `fleet.hosts`, `L` for LiteLLM has a route. `rt` is how
@@ -142,7 +142,7 @@ proves nothing regardless of how many you send.
 sudo ./llmao-watch                       # 1s, every rental llmao-fleet knows
 sudo ./llmao-watch -n 5
 sudo ./llmao-watch --include-down        # also rentals with no public port
-./llmao-watch --boxes "27B=1.2.3.4:15602,GEM=5.6.7.8:12711"
+./llmao-watch --boxes "27B=192.168.1.4:15602,GEM=192.168.1.8:12711"
 sudo ./llmao-watch --csv run.csv         # also log every sample
 sudo ./llmao-watch --once                # two samples, one row set, exit
 ```
@@ -192,7 +192,7 @@ order:
 3. **`LLMAO_DIRECT`**, off the gateway, with literal model names:
 
 ```bash
-export LLMAO_DIRECT="gemma4-26b=1.2.3.4:12711,qwen3.8-27b=5.6.7.8:15602"
+export LLMAO_DIRECT="gemma4-26b=192.168.1.4:12711,qwen3.8-27b=192.168.1.8:15602"
 ```
 
 Check what it resolved:

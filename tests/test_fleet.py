@@ -652,27 +652,27 @@ def test_a_fourth_element_warns_seeds_the_port_and_yields_to_the_listing(caplog)
     The seed keeps a RunPod rental dialable from startup until its listing is
     first read; after that the listing's port is the port, as for Vast.
     """
-    cfg = _cfg({"1.2.3.4": [["qwen3-8b", 8003, None, 15601]]})
+    cfg = _cfg({"192.168.1.4": [["qwen3-8b", 8003, None, 15601]]})
     with caplog.at_level("WARNING", logger="llmao.fleet"):
         fleet = Fleet.from_cfg(cfg, models=load_models(EXAMPLE))
-    assert "fleet.hosts.1.2.3.4[0]: the fourth element (public port 15601) is deprecated" in caplog.text
+    assert "fleet.hosts.192.168.1.4[0]: the fourth element (public port 15601) is deprecated" in caplog.text
     srv = fleet.servers[0]
     assert srv.public_port == 15601
-    assert srv.api_base == "http://1.2.3.4:15601/v1"
+    assert srv.api_base == "http://192.168.1.4:15601/v1"
 
     # A map that knows nothing about this host leaves the seed; one that does, replaces it.
     _place(fleet, {})
     assert srv.public_port == 15601
-    _place(fleet, {"1.2.3.4": {"8003": 12711}})
+    _place(fleet, {"192.168.1.4": {"8003": 12711}})
     assert srv.public_port == 12711
 
 
 def test_a_port_follows_the_provider_map():
-    cfg = _cfg({"1.2.3.4": [["qwen3-8b", 8003]]})
+    cfg = _cfg({"192.168.1.4": [["qwen3-8b", 8003]]})
     fleet = Fleet.from_cfg(cfg, models=load_models(EXAMPLE))
     srv = fleet.servers[0]
     assert srv.public_port == 8003, "no GPU provider configured: a local fleet, public is listen"
-    _place(fleet, {"1.2.3.4": {"8003": 12711}})
+    _place(fleet, {"192.168.1.4": {"8003": 12711}})
     assert srv.public_port == 12711
 
 

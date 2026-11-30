@@ -25,7 +25,7 @@ routes to, and what the rental itself reports. The disagreements are the point
     sudo ./llmao-fleet              # on the gateway host; reads config.yaml
     ./llmao-fleet --no-auth         # skip the per-rental key probe (faster)
     ./llmao-fleet --json            # same data, for scripting
-    LLMAO_DIRECT="qwen3-8b=1.2.3.4:18490" ./llmao-fleet    # off the gateway, reduced
+    LLMAO_DIRECT="qwen3-8b=192.168.1.4:18490" ./llmao-fleet    # off the gateway, reduced
 
 Run it as root on the gateway: config.yaml is 0440 and carries the LiteLLM
 master key, the fleet salt and the shared key, so as root there is nothing

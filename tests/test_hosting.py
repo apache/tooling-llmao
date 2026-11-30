@@ -257,9 +257,9 @@ def test_fetch_sends_host_header():
     httpd = _serve(Handler)
     port = httpd.server_address[1]
     url = f"http://127.0.0.1:{port}/vllm/config"
-    data = inst.fetch_config(url, "fleet-secret", host="98.142.241.142")
+    data = inst.fetch_config(url, "fleet-secret", host="192.168.1.142")
     httpd.shutdown()
-    assert seen["host"] == "98.142.241.142"
+    assert seen["host"] == "192.168.1.142"
     assert data["servers"][0]["name"] == "model-a"
 
 
