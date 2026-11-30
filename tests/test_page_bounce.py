@@ -99,6 +99,13 @@ def test_the_admin_requirement_is_declared_at_the_route_so_a_post_never_reaches_
     assert flashes == [REFUSED]
 
 
+def test_the_tiers_page_is_an_admin_page_too(monkeypatch):
+    _signed_in(monkeypatch)
+    response, flashes = asyncio.run(_get("/admin/tiers"))
+    assert response.status_code == 302
+    assert flashes == [REFUSED]
+
+
 def test_an_admin_operating_as_a_normal_user_is_refused_like_anyone(monkeypatch):
     _signed_in(monkeypatch, root=True)
     response, flashes = asyncio.run(_get("/admin/capacity", session={auth.AS_USER: "someone"}))

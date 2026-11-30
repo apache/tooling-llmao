@@ -2134,7 +2134,7 @@ def _spend_provider_row(p, *, days: list[str] = ()) -> Box:
 
 
 @APP.get("/admin/tiers")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 @APP.use_template(TEMPLATES / "tiers.ezt")
 @page(title="Tiers")
 async def admin_tiers(result):
