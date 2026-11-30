@@ -228,9 +228,8 @@ def test_fetch_json():
         def log_message(self, *_args):
             pass
 
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    httpd = _serve(Handler)
     port = httpd.server_address[1]
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/vllm/config"
     data = inst.fetch_config(url, "fleet-secret")
     httpd.shutdown()
@@ -255,9 +254,8 @@ def test_fetch_sends_host_header():
         def log_message(self, *_args):
             pass
 
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    httpd = _serve(Handler)
     port = httpd.server_address[1]
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{port}/vllm/config"
     data = inst.fetch_config(url, "fleet-secret", host="98.142.241.142")
     httpd.shutdown()
@@ -551,8 +549,18 @@ def _config_server(seen: dict, payload: dict | None = None):
         def log_message(self, *_args):
             pass
 
-    httpd = http.server.HTTPServer(("127.0.0.1", 0), Handler)
-    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    return _serve(Handler)
+
+
+def _serve(handler) -> http.server.HTTPServer:
+    """A loopback HTTP server on a free port, serving on a daemon thread.
+
+    serve_forever polls its shutdown flag every 0.5 s by default, and
+    shutdown() blocks until that poll sees it, so every test that stopped a
+    server paid up to half a second for nothing. Ten tests here did.
+    """
+    httpd = http.server.HTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=httpd.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
     return httpd
 
 
