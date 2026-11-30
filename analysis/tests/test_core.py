@@ -263,13 +263,16 @@ def test_a_judge_run_skips_a_timed_out_call_and_goes_on(tmp_path, monkeypatch, c
     store.close()
 
 
-def test_build_skips_days_without_a_file_and_the_writers_span_beyond_the_retention(tmp_path, capsys):
+def test_build_skips_days_without_a_file_and_the_writers_span_beyond_the_retention(tmp_path, capsys, monkeypatch):
     import argparse
 
     import _clusters
 
     # Three days in the span, one file: only that day is read and recorded.
     (tmp_path / "prompts-2026-11-02.jsonl").write_text(json.dumps(_record("2026-11-02")) + "\n")
+    # The prune after the scan reads analysis_retention_days from config.yaml;
+    # without this the test passes only on a checkout that has one.
+    monkeypatch.setattr(_core, "retention_days", lambda: 90)
     ap = argparse.ArgumentParser()
     args = argparse.Namespace(
         days=7, start=dt.date(2026, 11, 1), end=dt.date(2026, 11, 3), log_dir=tmp_path, analysis_dir=tmp_path
