@@ -15,7 +15,11 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Model inventory: shared YAML + LiteLLM model_info extras."""
+"""Model inventory: the shared YAML as llmao reads it.
+
+The two checks of models.yaml against LiteLLM's Deployment type live in
+test_models_yaml_litellm.py, so that this file imports no LiteLLM.
+"""
 
 from __future__ import annotations
 
@@ -25,7 +29,6 @@ import re
 import pytest
 import yaml
 from box import Box
-from litellm.types.router import Deployment
 
 from llmao.models import (
     VllmRecipe,
@@ -152,51 +155,3 @@ def test_model_in_service():
     assert model_in_service("degraded") is True
     assert model_in_service("unavailable") is False
     assert model_in_service("") is False
-
-
-def test_litellm_deployment_preserves_model_info_extras():
-    """Regression: LiteLLM Deployment/ModelInfo must accept ASF metadata fields.
-
-    Inventory UX stores governance fields under model_info (flat). If a future
-    litellm version rejects extras, this test fails and we must revisit.
-    """
-    entry = {
-        "model_name": "gemma4-26b",
-        "litellm_params": {
-            "model": "openai/gemma4-26b",
-            "api_base": "http://127.0.0.1:8001",
-            "api_key": "sk-test",
-        },
-        "model_info": {
-            "display_name": "Gemma test",
-            "license": "Apache-2.0",
-            "openness": "open-weight",
-            "weights_distribution": "google/gemma",
-            "training_data_provenance": "undisclosed",
-            "provenance_record": "absent",
-            "self_hosted": True,
-            "supports_thinking": True,
-            "thinks_by_default": False,
-            "notes": "regression probe",
-        },
-    }
-    dep = Deployment(**entry)
-    info = dep.model_info
-    assert info is not None
-    assert getattr(info, "display_name", None) == "Gemma test"
-    assert getattr(info, "license", None) == "Apache-2.0"
-    assert getattr(info, "openness", None) == "open-weight"
-    assert getattr(info, "provenance_record", None) == "absent"
-    assert getattr(info, "self_hosted", None) is True
-    assert getattr(info, "supports_thinking", None) is True
-
-
-def test_roundtrip_yaml_through_deployment():
-    """models.yaml rows must construct as LiteLLM Deployments."""
-    data = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
-    for entry in data["models"]:
-        # Deployment requires api_key etc.; example has CHANGE_ME placeholders — fine.
-        dep = Deployment(**entry)
-        assert dep.model_name
-        assert dep.model_info is not None
-        assert getattr(dep.model_info, "license", None)

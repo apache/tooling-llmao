@@ -57,12 +57,15 @@ repos:
       always_run: true
     # The suite is fast, but not as fast as the hooks above, so it runs on push
     # rather than every commit. Enable it with `prek install --hook-type pre-push`.
-    # Tests marked ci_only (see pyproject.toml) are left to CI, which runs everything.
-    # The LiteLLM hook tests are the next hook down: they run only when the hook,
-    # its tests or the dependency set changed, because importing LiteLLM costs 8 s.
+    # Importing LiteLLM costs 8 s, so the tests that need it are keyed to the files
+    # that can change their outcome and run only when a push touches one of those.
+    # A uv.lock change runs them all, the ci_only tests included. CI runs everything.
     - id: pytest
       name: Run the test suite
-      entry: uv run pytest -q -m "not ci_only" --ignore tests/test_litellm_hooks.py
+      entry: >-
+        uv run pytest -q -m "not ci_only"
+        --ignore tests/test_litellm_hooks.py
+        --ignore tests/test_models_yaml_litellm.py
       language: system
       stages: [pre-push]
       pass_filenames: false
@@ -74,3 +77,17 @@ repos:
       stages: [pre-push]
       pass_filenames: false
       files: ^(litellm_hooks\.py|tests/test_litellm_hooks\.py|uv\.lock)$
+    - id: pytest-models-yaml
+      name: Run the models.yaml checks against LiteLLM (the yaml or the dependencies changed)
+      entry: uv run pytest -q tests/test_models_yaml_litellm.py
+      language: system
+      stages: [pre-push]
+      pass_filenames: false
+      files: ^(models\.yaml|tests/test_models_yaml_litellm\.py|uv\.lock)$
+    - id: pytest-ci-only
+      name: Run the ci_only tests (the dependencies changed)
+      entry: uv run pytest -q -m ci_only
+      language: system
+      stages: [pre-push]
+      pass_filenames: false
+      files: ^uv\.lock$
