@@ -44,7 +44,7 @@ from dunamai import Version
 
 from llmao import auth, fmt
 from llmao.access_requests import APPROVAL_TTL_DAYS
-from llmao.auth import current_identity, identity_from_session
+from llmao.auth import LlmaoRequirements, current_identity, identity_from_session
 from llmao.fleet import (
     ORPHAN_PASSES,
     add_refusal,
@@ -128,6 +128,23 @@ async def _server_error(_error):
         return "Something went wrong. It has been logged.", 500
     await flash_danger("Something went wrong on that page. It has been logged.")
     return quart.redirect("/")
+
+
+@APP.errorhandler(asfquart.auth.AuthenticationFailed)
+async def _refused(error):
+    """``@asfquart.auth.require`` said no: not signed in, or not what the route requires.
+
+    asfquart answers with the reason as a bare 403 in plain text. That is
+    right for an API client under /v1/ and stays so. A person gets what
+    @page gives a refusal it catches: the reason as a flash, and a redirect
+    back to where they came from, or home.
+    """
+    if quart.request.path.startswith("/v1/"):
+        return quart.Response(error.message, status=error.errorcode, content_type="text/plain; charset=utf-8")
+    # A refused POST has not read its form; drain it so the connection is left clean.
+    _ = await quart.request.get_data()
+    await quart.flash(error.message, "warning")
+    return quart.redirect(_safe_back())
 
 
 def _flash_rows():
@@ -1155,13 +1172,10 @@ async def _done(ident, what: str, subject: str, sentence: str) -> None:
 
 
 @APP.post("/do-add-deployment")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 async def do_add_deployment():
     """Site admin posts one self-hosted row. add_refusal is the gate."""
     ident = await current_identity(APP.cfg)
-    if not ident.is_site_admin:
-        await flash_danger("Only site admins can add a fleet deployment.")
-        return _see_other("/models")
     form = await quart.request.form
     name = (form.get("name") or "").strip()
     host = (form.get("host") or "").strip()
@@ -1186,14 +1200,11 @@ async def do_add_deployment():
 
 
 @APP.post("/do-remove-deployment")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 async def do_remove_deployment():
     """Site admin drops one LiteLLM deployment: a self-hosted one (remove_refusal is the
     gate) or an orphan the skew pass reported (orphan_refusal is)."""
     ident = await current_identity(APP.cfg)
-    if not ident.is_site_admin:
-        await flash_danger("Only site admins can remove a fleet deployment.")
-        return _see_other("/models")
     form = await quart.request.form
     name = (form.get("name") or "").strip()
     host = (form.get("host") or "").strip()
@@ -1254,13 +1265,10 @@ def apply_rental_approval(fleet, host: str, names: list[str]) -> tuple[bool, str
 
 
 @APP.post("/do-approve-rental")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 async def do_approve_rental():
     """Site admin picks the models an unknown rental loads on its next config fetch."""
     ident = await current_identity(APP.cfg)
-    if not ident.is_site_admin:
-        await flash_danger("Only site admins can approve a fleet rental.")
-        return _see_other("/models")
     form = await quart.request.form
     ok, message = apply_rental_approval(APP.fleet, form.get("host"), form.getlist("model"))
     if ok:
@@ -1514,7 +1522,7 @@ async def usage_moved():
 
 
 @APP.get("/admin")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 @APP.use_template(TEMPLATES / "admin.ezt")
 @page(title="Admin")
 async def admin_index(result):
@@ -1525,8 +1533,6 @@ async def admin_index(result):
     have done lately, then the settings pages. Each section is read on its
     own, so one source being down leaves the rest of the page.
     """
-    if not result.is_site_admin:
-        raise AuthzError("Admin is limited to site admins.")
     result.admin_nav = "admin"
     ident = await current_identity(APP.cfg)
     mine = quart.request.args.get("who") == "me"
@@ -1817,7 +1823,7 @@ CAPACITY_PERIODS = (7, 30, 90)
 
 
 @APP.get("/admin/capacity")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 @APP.use_template(TEMPLATES / "capacity.ezt")
 @page(title="Capacity")
 async def admin_capacity(result):
@@ -1827,8 +1833,6 @@ async def admin_capacity(result):
     Built from the hourly capacity rows and LiteLLM's daily activity; each
     half is read on its own, so one being down leaves the other.
     """
-    if not result.is_site_admin:
-        raise AuthzError("Capacity is limited to site admins.")
     result.admin_nav = "capacity"
     try:
         days = int(quart.request.args.get("days") or 30)

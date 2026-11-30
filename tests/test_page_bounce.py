@@ -17,16 +17,20 @@
 
 """A page that cannot be shown bounces the person somewhere with a flash.
 
-Two ways out of a page: the handler raises something @page catches (a
-redirect, through the template shim), and the handler raises something
-nothing catches (the 500 handler).
+Three ways out of a page: @asfquart.auth.require refuses before the handler
+runs (the AuthenticationFailed handler), the handler raises something @page
+catches (a redirect), and the handler raises something nothing catches (the
+500 handler).
 """
 
 import asyncio
 import pathlib
 
 import asfquart
+import asfquart.auth
 import asfquart.session
+
+from llmao import auth
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -41,19 +45,42 @@ def _app():
     return pages
 
 
-def _signed_in(monkeypatch, *, pmcs=()):
+def _signed_in(monkeypatch, *, pmcs=(), root=False):
     async def read(*_a, **_kw):
-        return asfquart.session.ClientSession({"uid": "someone", "pmcs": list(pmcs), "projects": ["tooling"]})
+        return asfquart.session.ClientSession(
+            {"uid": "someone", "pmcs": list(pmcs), "projects": ["tooling"], "isRoot": root}
+        )
 
     monkeypatch.setattr(asfquart.session, "read", read)
 
 
-async def _get(path, **headers):
+def _nobody(monkeypatch):
+    async def read(*_a, **_kw):
+        return None
+
+    monkeypatch.setattr(asfquart.session, "read", read)
+
+
+async def _get(path, *, session=None, **headers):
     client = _app().APP.test_client()
+    if session:
+        async with client.session_transaction() as sess:
+            sess.update(session)
     response = await client.get(path, headers=headers)
     async with client.session_transaction() as sess:
         flashes = list(sess.get("_flashes", []))
     return response, flashes
+
+
+async def _post(path, form, **headers):
+    client = _app().APP.test_client()
+    response = await client.post(path, form=form, headers=headers)
+    async with client.session_transaction() as sess:
+        flashes = list(sess.get("_flashes", []))
+    return response, flashes
+
+
+REFUSED = ("warning", auth.LlmaoRequirements.E_NOT_SITE_ADMIN)
 
 
 def test_a_caught_refusal_is_a_redirect_not_a_500(monkeypatch):
@@ -61,7 +88,44 @@ def test_a_caught_refusal_is_a_redirect_not_a_500(monkeypatch):
     response, flashes = asyncio.run(_get("/admin/capacity"))
     assert response.status_code == 302
     assert response.headers["Location"] == "/"
-    assert flashes == [("warning", "Capacity is limited to site admins.")]
+    assert flashes == [REFUSED]
+
+
+def test_the_admin_requirement_is_declared_at_the_route_so_a_post_never_reaches_its_handler(monkeypatch):
+    _signed_in(monkeypatch)
+    response, flashes = asyncio.run(_post("/do-add-deployment", {"name": "x"}, Referer="http://localhost/models"))
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/models"
+    assert flashes == [REFUSED]
+
+
+def test_an_admin_operating_as_a_normal_user_is_refused_like_anyone(monkeypatch):
+    _signed_in(monkeypatch, root=True)
+    response, flashes = asyncio.run(_get("/admin/capacity", session={auth.AS_USER: "someone"}))
+    assert response.status_code == 302
+    assert flashes == [REFUSED]
+
+
+def test_nobody_signed_in_is_sent_home_with_the_reason(monkeypatch):
+    _nobody(monkeypatch)
+    response, flashes = asyncio.run(_get("/admin"))
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/"
+    assert flashes == [("warning", asfquart.auth.Requirements.E_NOT_LOGGED_IN)]
+
+
+def test_an_api_client_refused_gets_asfquart_s_plain_403_not_a_redirect():
+    pages = _app()
+
+    async def run():
+        async with pages.APP.test_request_context("/v1/projects/tooling/usage"):
+            response = await pages._refused(asfquart.auth.AuthenticationFailed("no"))
+            return response.status_code, response.content_type, await response.get_data(as_text=True)
+
+    status, content_type, body = asyncio.run(run())
+    assert status == 403
+    assert content_type.startswith("text/plain")
+    assert body == "no"
 
 
 def test_a_refusal_goes_back_to_the_page_the_person_came_from(monkeypatch):
@@ -104,7 +168,8 @@ def test_an_uncaught_exception_goes_home_with_a_flash(monkeypatch):
         raise RuntimeError("an application bug")
 
     monkeypatch.setattr(pages, "basic_info", broken)
-    response, flashes = asyncio.run(_get("/admin/capacity"))
+    # A page anyone signed in may see: an admin page would refuse before reaching the bug.
+    response, flashes = asyncio.run(_get("/keys"))
     assert response.status_code == 302
     assert response.headers["Location"] == "/"
     assert flashes == [("danger", "Something went wrong on that page. It has been logged.")]

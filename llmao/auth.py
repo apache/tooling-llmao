@@ -31,6 +31,8 @@ from __future__ import annotations
 
 from typing import Any
 
+import asfquart
+import asfquart.auth
 import asfquart.session as asf_session
 import quart
 
@@ -79,6 +81,28 @@ def act_as_user(client_session, on: bool) -> None:
         quart.session[AS_USER] = client_session.uid
     else:
         quart.session.pop(AS_USER, None)
+
+
+class LlmaoRequirements(asfquart.auth.Requirements):
+    """Requirements for ``@asfquart.auth.require`` that asfquart's own cannot express.
+
+    asfquart's requirements read the session alone. Being a site admin is a
+    fact of this application: the uids in ``cfg.site_admins`` (or root), less
+    the choice to operate as a normal user for a while, which takes the
+    standing away everywhere, this check included. The config is read at
+    request time, so the class can be defined before the app is constructed.
+
+    A route says ``@asfquart.auth.require(LlmaoRequirements.site_admin)`` and
+    the requirement is visible where the route is declared. A failed one is
+    an ``AuthenticationFailed``, which pages.py turns into a flash and a
+    redirect for a person and leaves as a 403 for an API client.
+    """
+
+    E_NOT_SITE_ADMIN = "That is limited to site admins."
+
+    @classmethod
+    def site_admin(cls, client_session) -> tuple[bool, str]:
+        return identity_from_session(client_session, asfquart.APP.cfg).is_site_admin, cls.E_NOT_SITE_ADMIN
 
 
 def make_token_handler(cfg: Any):
