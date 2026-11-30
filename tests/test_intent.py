@@ -59,11 +59,11 @@ def test_the_salt_is_checked_at_startup_not_at_mint():
 
     models = load_models(EXAMPLE)
     for bad in (None, "", "  ", "CHANGE_ME_VLLM_API_SALT"):
-        cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8001]]})
+        cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8001]]})
         cfg.fleet.vllm_api_salt = bad
         with pytest.raises(ValueError, match="vllm_api_salt is missing or CHANGE_ME"):
             validate_fleet(cfg, models=models)
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8001]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8001]]})
     del cfg.fleet["vllm_api_salt"]
     with pytest.raises(ValueError, match="vllm_api_salt is missing or CHANGE_ME"):
         validate_fleet(cfg, models=models)
@@ -76,7 +76,7 @@ def test_the_fleet_key_is_checked_at_startup():
 
     models = load_models(EXAMPLE)
     for bad in (None, "", "  ", "CHANGE_ME_FLEET_KEY"):
-        cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8001]]})
+        cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8001]]})
         cfg.fleet.key = bad
         with pytest.raises(ValueError, match=r"fleet\.key is missing or CHANGE_ME"):
             validate_fleet(cfg, models=models)
@@ -120,14 +120,14 @@ def _by_name():
 
 
 def test_a_host_row_is_one_intended_deployment_with_its_recipe_and_bearer():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003, "rental-a"]]})
-    (one,) = host_intents(cfg, _by_name(), "::ffff:10.0.0.1")
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003, "rental-a"]]})
+    (one,) = host_intents(cfg, _by_name(), "::ffff:203.0.113.101")
     assert one.origin == HOSTS
     assert one.self_hosted
-    assert (one.host, one.listen_port, one.name, one.model_name) == ("10.0.0.1", 8003, "rental-a", "qwen3-8b")
-    assert one.key.url == "http://10.0.0.1:8003"
+    assert (one.host, one.listen_port, one.name, one.model_name) == ("203.0.113.101", 8003, "rental-a", "qwen3-8b")
+    assert one.key.url == "http://203.0.113.101:8003"
     assert one.key.model_name == "qwen3-8b"
-    assert one.api_key == derive_vllm_api_key("test-vllm-salt", "10.0.0.1", 8003)
+    assert one.api_key == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8003)
     assert one.recipe == VllmRecipe.from_model(_by_name()["qwen3-8b"])
     assert one.recipe.hf_model == "Qwen/Qwen3-8B-FP8"
     assert one.provider is None and one.api_base is None
@@ -135,7 +135,7 @@ def test_a_host_row_is_one_intended_deployment_with_its_recipe_and_bearer():
 
 
 def test_an_approval_takes_the_listen_ports_in_order():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003]]})
     two = host_intents(cfg, _by_name(), "198.51.100.8", approved=["gemma4-26b", "qwen3-8b"])
     assert [(i.origin, i.listen_port, i.name) for i in two] == [
         (APPROVAL, 8001, "gemma4-26b"),
@@ -146,9 +146,9 @@ def test_an_approval_takes_the_listen_ports_in_order():
 
 
 def test_a_host_with_neither_rows_nor_approval_is_unknown():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003]]})
     with pytest.raises(UnknownHostError):
-        host_intents(cfg, _by_name(), "10.0.0.9")
+        host_intents(cfg, _by_name(), "203.0.113.109")
     with pytest.raises(UnknownHostError):
         host_intents(cfg, _by_name(), "")
 
@@ -164,12 +164,12 @@ def test_a_provider_line_is_one_intended_deployment_keyed_by_its_base():
 
 
 def test_intended_deployments_is_rows_then_approvals_then_provider_lines():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003]]})
     cfg.providers = Box(
         xai=Box(api_key="xai-test", api_base="https://api.x.ai/v1", models=Box({"qwen3-8b": "xai/qwen"})),
         vast=Box(api_key="vast-test"),
     )
-    approved = {"198.51.100.8": ["gemma4-26b"], "10.0.0.1": ["gemma4-26b"], "10.0.0.2": []}
+    approved = {"198.51.100.8": ["gemma4-26b"], "203.0.113.101": ["gemma4-26b"], "203.0.113.102": []}
     out = intended_deployments(cfg, load_models(EXAMPLE), approved)
     # A member's stale approval is not a second intent for the same host; an
     # empty approval is none; a GPU host account serves nothing.

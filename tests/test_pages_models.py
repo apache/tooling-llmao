@@ -67,7 +67,7 @@ def _app():
     return pages
 
 
-def _server(name: str, *, host: str = "10.0.0.1", port: int = 8001, ok: bool = True) -> VllmServer:
+def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> VllmServer:
     srv = VllmServer(
         model_name=name,
         name=name,
@@ -136,7 +136,7 @@ def _catalog(name: str, *, modality: str = "text+vision") -> dict:
 def test_catalog_shows_rollup_not_the_yaml_context():
     pages = _app()
     healthy = _server("gemma")
-    down = _server("gemma", host="10.0.0.2", port=8002, ok=False)
+    down = _server("gemma", host="203.0.113.102", port=8002, ok=False)
     fleet = _fleet(healthy, down)
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma")])
     assert len(rows) == 1
@@ -197,7 +197,7 @@ def test_commercial_is_external_and_has_no_concurrency():
 def test_attention_items_lists_only_actionable_items():
     pages = _app()
     healthy = _server("gemma")  # not actionable on its own
-    down = _server("qwen", host="10.0.0.2", port=8002, ok=False)
+    down = _server("qwen", host="203.0.113.102", port=8002, ok=False)
     fleet = _fleet(healthy, down)
     next(d for d in fleet.deployments if d.vllm is down).skew.append(SKEW_VLLM_UP_LITELLM_DOWN)
     fleet.provisioning.note("192.0.2.7", now=time.time() - 100)
@@ -239,12 +239,12 @@ def test_models_template_renders_the_catalog_row():
 def test_admin_rows_carry_their_models_deployments_and_summary():
     pages = _app()
     healthy = _server("gemma")
-    down = _server("gemma", host="10.0.0.2", port=8002, ok=False)
+    down = _server("gemma", host="203.0.113.102", port=8002, ok=False)
     # A fresh rental that has fetched config but not been probed: Loading.
     loading = VllmServer(
         model_name="qwen",
         name="qwen",
-        host="10.0.0.3",
+        host="203.0.113.103",
         listen_port=8003,
         hf_model="org/model",
         api_key="sk-x",
@@ -286,28 +286,28 @@ def test_awaiting_row_shows_the_last_probe():
             public_port=port,
         )
 
-    refused = fresh("10.0.0.4", 8001)
+    refused = fresh("203.0.113.104", 8001)
     _record(refused, False, now=time.time() - 14, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
     # A 503 reaches vLLM, so that probe is the loading start: the row is Loading, not Awaiting.
-    loading = fresh("10.0.0.5", 8001)
+    loading = fresh("203.0.113.105", 8001)
     _record(loading, False, now=time.time() - 14, grace_s=1800, fail_threshold=3, err="HTTP 503", reached=True)
-    quiet = fresh("10.0.0.6", 8001)
+    quiet = fresh("203.0.113.106", 8001)
     fleet = _fleet(refused, loading, quiet)
     rows = {r.listen: r for r in pages.deployment_rows(fleet, admin=True)}
-    assert rows["10.0.0.4:8001"].last_ok == "never"
-    assert rows["10.0.0.4:8001"].detail.startswith("probed ")
-    assert rows["10.0.0.4:8001"].detail.endswith(", no connection")
-    assert rows["10.0.0.5:8001"].state == LOADING
-    assert rows["10.0.0.5:8001"].detail == "vLLM up, model loading"
-    assert rows["10.0.0.6:8001"].detail == "has not requested its config"
-    assert rows["10.0.0.6:8001"].last_ok == "never"
+    assert rows["203.0.113.104:8001"].last_ok == "never"
+    assert rows["203.0.113.104:8001"].detail.startswith("probed ")
+    assert rows["203.0.113.104:8001"].detail.endswith(", no connection")
+    assert rows["203.0.113.105:8001"].state == LOADING
+    assert rows["203.0.113.105:8001"].detail == "vLLM up, model loading"
+    assert rows["203.0.113.106:8001"].detail == "has not requested its config"
+    assert rows["203.0.113.106:8001"].last_ok == "never"
 
 
 def test_admin_rows_of_an_approved_host_say_so():
     """The one mark an approval leaves on a row: why it is here when fleet.hosts does not name it."""
     pages = _app()
     fleet = _fleet(_server("gemma"))
-    fleet.approvals["10.0.0.1"] = Approval("10.0.0.1", ("gemma",), time.time() - 20)
+    fleet.approvals["203.0.113.101"] = Approval("203.0.113.101", ("gemma",), time.time() - 20)
     rows = pages.deployment_rows(fleet, admin=True)
     assert rows[0].flag == "Approved · 20s ago"
     # Non-admin rows never expose it.
@@ -327,15 +327,15 @@ def test_apply_rental_approval_reports_the_models_and_refuses_a_bad_form():
     assert not ok and "at least one" in msg
     ok, msg = pages.apply_rental_approval(fleet, "192.0.2.7", ["gemma4-26b"])
     assert ok and msg == "Approved 192.0.2.7 to load gemma4-26b."
-    assert [s.host for s in fleet.servers] == ["10.0.0.1", "192.0.2.7"]
+    assert [s.host for s in fleet.servers] == ["203.0.113.101", "192.0.2.7"]
 
 
 def test_admin_drill_down_renders_deployments_without_label_controls():
     pages = _app()
     healthy = _server("gemma")
-    down = _server("gemma", host="10.0.0.2", port=8002, ok=False)
+    down = _server("gemma", host="203.0.113.102", port=8002, ok=False)
     fleet = _fleet(healthy, down)
-    fleet.approvals["10.0.0.1"] = Approval("10.0.0.1", ("gemma",), time.time() - 20)
+    fleet.approvals["203.0.113.101"] = Approval("203.0.113.101", ("gemma",), time.time() - 20)
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True)
     out = _render(rows, admin=True)
 
@@ -511,30 +511,30 @@ def test_remove_refusal_gate():
 
 def test_drill_down_renders_add_and_remove_actions():
     pages = _app()
-    a = _server("gemma", host="10.0.0.1")  # healthy, in LiteLLM -> disabled Remove
-    b = _server("gemma", host="10.0.0.2")  # healthy, not in LiteLLM -> enabled Add
-    c = _server("gemma", host="10.0.0.3", ok=False)  # unhealthy, in LiteLLM -> enabled Remove
-    d = _server("gemma", host="10.0.0.4", ok=False)  # unhealthy, not in LiteLLM -> disabled Add
+    a = _server("gemma", host="203.0.113.101")  # healthy, in LiteLLM -> disabled Remove
+    b = _server("gemma", host="203.0.113.102")  # healthy, not in LiteLLM -> enabled Add
+    c = _server("gemma", host="203.0.113.103", ok=False)  # unhealthy, in LiteLLM -> enabled Remove
+    d = _server("gemma", host="203.0.113.104", ok=False)  # unhealthy, not in LiteLLM -> disabled Add
     fleet = _fleet(a, b, c, d)
     for dep in fleet.deployments:  # _fleet defaults every rental into LiteLLM
-        if dep.vllm.host in ("10.0.0.2", "10.0.0.4"):
+        if dep.vllm.host in ("203.0.113.102", "203.0.113.104"):
             dep.litellm = ()
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True)
     out = _render(rows, admin=True)
 
     # Exactly one enabled Add (the healthy rental not yet in LiteLLM) posts the row.
     assert out.count("/do-add-deployment") == 1
-    assert 'name="host" value="10.0.0.2"' in out
-    assert 'aria-label="Add gemma on 10.0.0.2:8001"' in out
+    assert 'name="host" value="203.0.113.102"' in out
+    assert 'aria-label="Add gemma on 203.0.113.102:8001"' in out
     # The yellow badge says why, and Add says what it does.
     assert "Not in LiteLLM yet, so no traffic. llmao adds it on its next pass; Add does it now." in out
     assert 'title="Register this server in LiteLLM now, so it gets traffic"' in out
 
     # Exactly one enabled Remove from LiteLLM (the unhealthy rental still in LiteLLM) posts the row.
     assert out.count("/do-remove-deployment") == 1
-    assert 'name="host" value="10.0.0.3"' in out
+    assert 'name="host" value="203.0.113.103"' in out
     assert "Remove from LiteLLM" in out
-    assert 'data-confirm="Remove gemma on 10.0.0.3:8001 from LiteLLM?' in out
+    assert 'data-confirm="Remove gemma on 203.0.113.103:8001 from LiteLLM?' in out
 
     # Actions that do not apply are not rendered in the Deployments list.
     assert "disabled" not in out
@@ -548,8 +548,8 @@ def test_drill_down_renders_add_and_remove_actions():
 
 def test_serving_but_not_in_litellm_says_why():
     pages = _app()
-    failed = _server("gemma", host="10.0.0.2")
-    unplaced = _server("gemma", host="10.0.0.3")
+    failed = _server("gemma", host="203.0.113.102")
+    unplaced = _server("gemma", host="203.0.113.103")
     unplaced.public_port = None
     fleet = _fleet(failed, unplaced)
     for dep in fleet.deployments:
@@ -566,30 +566,32 @@ def test_serving_but_not_in_litellm_says_why():
 
 def test_two_ports_on_one_host_are_two_deployments():
     pages = _app()
-    up = _server("gemma", host="10.0.0.9", port=8001)
-    down = _server("qwen", host="10.0.0.9", port=8003, ok=False)
-    also_down = _server("gemma", host="10.0.0.9", port=8005, ok=False)
+    up = _server("gemma", host="203.0.113.109", port=8001)
+    down = _server("qwen", host="203.0.113.109", port=8003, ok=False)
+    also_down = _server("gemma", host="203.0.113.109", port=8005, ok=False)
     fleet = _fleet(up, down, also_down)
 
     items = pages.attention_items(fleet)
-    assert [i.ident for i in items] == ["qwen on 10.0.0.9:8003", "gemma on 10.0.0.9:8005"]
-    assert items[0].what == "qwen on 10.0.0.9:8003 is unhealthy"
-    assert items[0].anchor == "dep-10-0-0-9-8003"
+    assert [i.ident for i in items] == ["qwen on 203.0.113.109:8003", "gemma on 203.0.113.109:8005"]
+    assert items[0].what == "qwen on 203.0.113.109:8003 is unhealthy"
+    assert items[0].anchor == "dep-203-0-113-109-8003"
 
     rows = pages.deployment_rows(fleet, admin=True)
     assert len({r.anchor for r in rows}) == 3
     assert [bool(r.attention) for r in rows] == [False, True, True]
 
     out = _render(pages.model_catalog_rows(fleet, [_catalog("gemma"), _catalog("qwen")], admin=True), admin=True)
-    assert 'id="dep-10-0-0-9-8003"' in out
-    assert 'id="dep-10-0-0-9-8001"' in out
+    assert 'id="dep-203-0-113-109-8003"' in out
+    assert 'id="dep-203-0-113-109-8001"' in out
     # The Work needed item on /admin links to that row.
-    assert 'href="/models#dep-10-0-0-9-8003">qwen on 10.0.0.9:8003</a> is unhealthy' in _render_admin(attention=items)
+    assert 'href="/models#dep-203-0-113-109-8003">qwen on 203.0.113.109:8003</a> is unhealthy' in _render_admin(
+        attention=items
+    )
 
     # host + name alone still finds a deployment; the port tells two apart.
-    assert len(pages._match_deployments(fleet, "qwen", "10.0.0.9")) == 1
-    assert len(pages._match_deployments(fleet, "gemma", "10.0.0.9")) == 2
-    assert [d.vllm for d in pages._match_deployments(fleet, "gemma", "10.0.0.9", "8005")] == [also_down]
+    assert len(pages._match_deployments(fleet, "qwen", "203.0.113.109")) == 1
+    assert len(pages._match_deployments(fleet, "gemma", "203.0.113.109")) == 2
+    assert [d.vllm for d in pages._match_deployments(fleet, "gemma", "203.0.113.109", "8005")] == [also_down]
 
 
 def test_healthy_row_has_one_menu_entry_and_no_clutter():
@@ -617,7 +619,7 @@ def test_the_vllm_fact_opens_with_the_build_or_says_why_it_is_unknown():
     # No rental, or one with no hardware listed: no Machine fact.
     assert "Machine" not in facts
     srv.rental = Rental(
-        provider="RunPod", id="p", label="n", url="", usd_per_hour=1.0, host="10.0.0.1", name="p", status="running"
+        provider="RunPod", id="p", label="n", url="", usd_per_hour=1.0, host="203.0.113.101", name="p", status="running"
     )
     assert "Machine" not in {d.label for d in pages.deployment_rows(fleet, admin=True)[0].diags}
     srv.rental = Rental(
@@ -626,7 +628,7 @@ def test_the_vllm_fact_opens_with_the_build_or_says_why_it_is_unknown():
         label="n",
         url="",
         usd_per_hour=1.0,
-        host="10.0.0.1",
+        host="203.0.113.101",
         name="p",
         status="running",
         gpu="RTX PRO 6000",
@@ -667,7 +669,7 @@ def test_awaiting_row_has_no_diagnostics_line():
     quiet = VllmServer(
         model_name="qwen",
         name="qwen",
-        host="10.0.0.6",
+        host="203.0.113.106",
         listen_port=8001,
         hf_model="org/model",
         api_key="sk-x",
@@ -738,7 +740,7 @@ def test_thinking_chip_says_when_it_is_the_default():
 
 def test_cards_put_degraded_after_available_and_unavailable_last():
     pages = _app()
-    fleet = _fleet(_server("alpha"), _server("beta"), _server("beta", host="10.0.0.9", ok=False))
+    fleet = _fleet(_server("alpha"), _server("beta"), _server("beta", host="203.0.113.109", ok=False))
     rows = pages.model_catalog_rows(fleet, [_catalog("aaa-missing"), _catalog("beta"), _catalog("alpha")])
     assert [r.model_name for r in rows] == ["alpha", "beta", "aaa-missing"]
     assert rows[1].degraded
@@ -797,9 +799,9 @@ def test_a_card_says_what_its_model_is_good_for():
 def test_each_deployment_says_where_to_find_it():
     pages = _app()
     vast, runpod, lost = (
-        _server("gemma", host="10.0.0.1"),
-        _server("gemma", host="10.0.0.2"),
-        _server("gemma", host="10.0.0.3"),
+        _server("gemma", host="203.0.113.101"),
+        _server("gemma", host="203.0.113.102"),
+        _server("gemma", host="203.0.113.103"),
     )
     vast.rental = Rental(
         provider="Vast",
@@ -807,7 +809,7 @@ def test_each_deployment_says_where_to_find_it():
         label="RTX 3060 x2",
         url="https://cloud.vast.ai/instances/",
         usd_per_hour=0.14,
-        host="10.0.0.1",
+        host="203.0.113.101",
         name="53865410",
         status="running",
         ports=Box({"8001": 41234}),
@@ -856,7 +858,7 @@ def test_a_host_no_provider_lists_says_so_differently_when_a_listing_is_stale():
     """When RunPod's v1 API was retired the last report stood for a day and a new pod read as a rental that
     may have ended. A listing not read lately is the likelier reason, and the line says which one."""
     pages = _app()
-    lost = _server("gemma", host="10.0.0.3")
+    lost = _server("gemma", host="203.0.113.103")
     fleet = _fleet(lost)
     fleet.listings = lambda now=None: [Box(provider="RunPod", ago="26h ago", stale=True, error="HTTP 404")]
     out = _render(pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True), admin=True)
@@ -866,14 +868,14 @@ def test_a_host_no_provider_lists_says_so_differently_when_a_listing_is_stale():
 
 def test_where_a_deployment_lives_is_for_admins_only():
     pages = _app()
-    srv = _server("gemma", host="10.0.0.1")
+    srv = _server("gemma", host="203.0.113.101")
     srv.rental = Rental(
         provider="Vast",
         id="53865410",
         label="RTX 3060 x2",
         url="https://cloud.vast.ai/instances/",
         usd_per_hour=0.14,
-        host="10.0.0.1",
+        host="203.0.113.101",
         name="53865410",
         status="running",
         ports=Box({"8001": 41234}),
@@ -884,12 +886,12 @@ def test_where_a_deployment_lives_is_for_admins_only():
 
 def test_an_unlisted_host_says_why_and_is_work_needed():
     pages = _app()
-    gone = _server("gemma", host="10.0.0.9", ok=False)
+    gone = _server("gemma", host="203.0.113.109", ok=False)
     gone.unlisted = True
     fleet = _fleet(gone)
     reason = "No Vast or RunPod instance has this address; the rental may have ended."
     assert pages._deployment_reason(fleet.deployments[0]) == reason
-    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 10.0.0.9:8001"]
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert item.kind == "unlisted"
     assert item.detail == reason + " If so, remove it from fleet.hosts."
     out = _render(pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True), admin=True)
@@ -899,7 +901,7 @@ def test_an_unlisted_host_says_why_and_is_work_needed():
 def test_a_gone_rental_has_no_buttons():
     """Nothing to reboot or add; llmao drops its LiteLLM deployment by itself."""
     pages = _app()
-    gone = _server("gemma", host="10.0.0.9")
+    gone = _server("gemma", host="203.0.113.109")
     gone.unlisted = True
     fleet = _fleet(gone)
     dep = fleet.deployments[0]
@@ -912,10 +914,10 @@ def test_an_unlisted_host_still_serving_gets_no_remove_sentence():
     # A listing gap with the rental answering: the listing is in doubt, not the
     # rental. The item shows, the deployment stays, nothing says "remove".
     pages = _app()
-    srv = _server("gemma", host="10.0.0.9", ok=True)
+    srv = _server("gemma", host="203.0.113.109", ok=True)
     srv.unlisted = True
     fleet = _fleet(srv)
-    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 10.0.0.9:8001"]
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert item.kind == "unlisted"
     assert item.detail == "No Vast or RunPod instance has this address, but it is serving; the listing may be behind."
     assert pages.admin_actions(fleet, fleet.deployments[0]) == []
@@ -923,7 +925,7 @@ def test_an_unlisted_host_still_serving_gets_no_remove_sentence():
 
 def test_an_unlisted_host_never_reached_gets_the_sentence_once_the_grace_is_out():
     pages = _app()
-    srv = _server("gemma", host="10.0.0.9")
+    srv = _server("gemma", host="203.0.113.109")
     # Never reached: no loading start of either kind, and no probe yet.
     srv.config_served_at = None
     srv.first_reached_at = None
@@ -936,12 +938,12 @@ def test_an_unlisted_host_never_reached_gets_the_sentence_once_the_grace_is_out(
     reason = "No Vast or RunPod instance has this address; the rental may have ended."
 
     _record(srv, False, now=time.time() - 60, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
-    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 10.0.0.9:8001"]
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert "awaiting" in item.rest
     assert item.detail == reason
 
     srv.first_probed_at = time.time() - 1801
-    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 10.0.0.9:8001"]
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert "stalled" in item.rest
     assert item.detail == reason + " If so, remove it from fleet.hosts."
 
@@ -950,13 +952,13 @@ def test_a_rental_that_rejects_our_key_is_work_needed_with_the_fix_named():
     from llmao.model_status import FOREIGN, REJECTED
 
     pages = _app()
-    srv = _server("gemma", host="10.0.0.9", ok=True)
+    srv = _server("gemma", host="203.0.113.109", ok=True)
     _record(srv, True, now=time.time(), grace_s=1800, fail_threshold=3, key_rejected=True)
     assert srv.state == REJECTED
     fleet = _fleet(srv)
     dep = fleet.deployments[0]
     dep.litellm = ()  # the first 401 dropped it
-    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 10.0.0.9:8001"]
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert item.kind == "rejected"
     assert "rejected" in item.rest
     assert (
@@ -971,7 +973,7 @@ def test_a_rental_that_rejects_our_key_is_work_needed_with_the_fix_named():
     for n in (1, 2, 3):
         _record(srv, True, now=time.time() + n, grace_s=1800, fail_threshold=3, key_rejected=True)
     assert srv.state == FOREIGN
-    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 10.0.0.9:8001"]
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert item.kind == "unlisted"
     assert item.detail == (
         "No Vast or RunPod instance has this address, and the vLLM there rejects our key; "

@@ -25,7 +25,7 @@ model, since they send one request at a time and need a single target.
 Sources, in _fleet's order: config.yaml fleet.hosts (root on the gateway
 host), LiteLLM's routing table, then LLMAO_DIRECT / LLMAO_WATCH_BOXES.
 
-    export LLMAO_DIRECT="gemma4-26b=192.168.1.4:12711,qwen3.8-27b=192.168.1.8:15602"
+    export LLMAO_DIRECT="gemma4-26b=203.0.113.4:12711,qwen3.8-27b=203.0.113.8:15602"
 
 THE BUG THIS REPLACES
 

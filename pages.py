@@ -592,7 +592,7 @@ def _rental_description(rental) -> str:
 
 
 def _dep_anchor(dep) -> str:
-    """DOM id of the deployment's row, from its key, e.g. dep-10-0-0-1-8001."""
+    """DOM id of the deployment's row, from its key, e.g. dep-203-0-113-101-8001."""
     return "dep-" + re.sub(r"[^A-Za-z0-9]+", "-", dep.key.display).strip("-")
 
 

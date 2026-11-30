@@ -44,7 +44,7 @@ def _app():
 def test_the_config_route_serves_members_and_approved_hosts_and_404s_a_stranger(monkeypatch):
     """GET /vllm/config end to end: the fleet key, the claimed host, the fleet's approvals."""
     app = _app()
-    cfg = _cfg({"10.0.0.1": [["gemma4-26b", 8001]]})
+    cfg = _cfg({"203.0.113.101": [["gemma4-26b", 8001]]})
     cfg.fleet.key = "test-fleet-key"
     models = load_models(EXAMPLE)
     fleet = Fleet(cfg=cfg, servers=[], models={m.model_name: m for m in models})
@@ -59,10 +59,10 @@ def test_the_config_route_serves_members_and_approved_hosts_and_404s_a_stranger(
         response = await client.get("/vllm/config", headers={"Authorization": f"Bearer {key}", HOST_HEADER: host})
         return response.status_code, await response.get_json()
 
-    status, body = asyncio.run(fetch("10.0.0.1"))
+    status, body = asyncio.run(fetch("203.0.113.101"))
     assert status == 200
     assert [(s["name"], s["port"]) for s in body["servers"]] == [("gemma4-26b", 8001)]
-    assert fleet.provisioning.fetches["10.0.0.1"].count == 1
+    assert fleet.provisioning.fetches["203.0.113.101"].count == 1
 
     status, body = asyncio.run(fetch("198.51.100.8"))
     assert status == 200
@@ -72,7 +72,7 @@ def test_the_config_route_serves_members_and_approved_hosts_and_404s_a_stranger(
     assert status == 404
     assert [u.name for u in fleet.unintended()] == ["192.0.2.9"]
 
-    status, _ = asyncio.run(fetch("10.0.0.1", key="wrong"))
+    status, _ = asyncio.run(fetch("203.0.113.101", key="wrong"))
     assert status == 403
 
 
@@ -83,12 +83,12 @@ def test_server_json_is_the_listen_port_and_only_the_declared_requirements():
         litellm_params=Box(model="hosted_vllm/m"),
         model_info=Box(vllm=Box(model="org/m", args=["--x"], gpu_memory_utilization=0.5)),
     )
-    body = server_json(vllm_intent(cfg, "10.0.0.1", 8001, "rental-m", model, origin=HOSTS, public_port=41234))
+    body = server_json(vllm_intent(cfg, "203.0.113.101", 8001, "rental-m", model, origin=HOSTS, public_port=41234))
     assert body == Box(
         name="rental-m",
         model="org/m",
         served_model_name="m",
-        host="10.0.0.1",
+        host="203.0.113.101",
         port=8001,
         api_key=body.api_key,
         args=["--x"],
@@ -99,9 +99,9 @@ def test_server_json_is_the_listen_port_and_only_the_declared_requirements():
 
 
 def test_config_for_host_renders_every_row():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003, "rental-q"], ["gemma4-26b", 8001]]})
-    payload = config_for_host("10.0.0.1", models=list(_by_name().values()), cfg=cfg)
-    assert payload.host == "10.0.0.1"
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003, "rental-q"], ["gemma4-26b", 8001]]})
+    payload = config_for_host("203.0.113.101", models=list(_by_name().values()), cfg=cfg)
+    assert payload.host == "203.0.113.101"
     assert [(s.name, s.port) for s in payload.servers] == [("rental-q", 8003), ("gemma4-26b", 8001)]
     assert payload.servers[0].model == "Qwen/Qwen3-8B-FP8"
     assert EXAMPLE.is_file()
@@ -110,8 +110,8 @@ def test_config_for_host_renders_every_row():
 
 
 def test_config_for_host_hands_out_the_hf_token_once_for_the_rental():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003], ["gemma4-26b", 8001]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003], ["gemma4-26b", 8001]]})
     cfg.fleet.hf_token = " hf_read "
-    payload = config_for_host("10.0.0.1", models=list(_by_name().values()), cfg=cfg)
+    payload = config_for_host("203.0.113.101", models=list(_by_name().values()), cfg=cfg)
     assert payload.hf_token == "hf_read"
     assert all("hf_token" not in s for s in payload.servers)

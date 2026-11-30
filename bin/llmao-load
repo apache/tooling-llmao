@@ -20,7 +20,7 @@
 
     sudo ./llmao-load                      # all rentals, 4 concurrent, 120s
     sudo ./llmao-load --concurrency 8 --seconds 300
-    sudo ./llmao-load --box 192.168.1.247:51310
+    sudo ./llmao-load --box 203.0.113.247:51310
     sudo ./llmao-load --gateway            # through LiteLLM instead, needs LLMAO_KEY
 
 Watch it from another pane with llmao-watch.

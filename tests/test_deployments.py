@@ -83,10 +83,10 @@ def test_deployment_body_from_models():
     assert body["litellm_params"]["model"] == "hosted_vllm/gemma4-26b"
     # api_base keeps the /v1 LiteLLM needs (it appends /chat/completions to it);
     # asf_api_base is the normalised comparison identity, suffix and all.
-    assert body["litellm_params"]["api_base"] == "http://10.0.0.1:8001/v1"
+    assert body["litellm_params"]["api_base"] == "http://203.0.113.101:8001/v1"
     assert body["litellm_params"]["api_key"] == "sk-x"
-    assert body["model_info"]["asf_api_base"] == "http://10.0.0.1:8001"
-    assert body["model_info"]["llmao_key"] == "http://10.0.0.1:8001"
+    assert body["model_info"]["asf_api_base"] == "http://203.0.113.101:8001"
+    assert body["model_info"]["llmao_key"] == "http://203.0.113.101:8001"
     assert body["model_info"]["self_hosted"] is True
     # Our rentals first: LiteLLM uses the lowest order among healthy deployments.
     assert body["litellm_params"]["order"] == ORDER_SELF_HOSTED
@@ -160,8 +160,8 @@ def test_a_failed_confirm_leaves_the_write_unobserved(caplog):
 
 def test_one_failing_deployment_does_not_stop_the_rest(caplog):
     """The first deployment raised; every one after it was never registered."""
-    broken = _server(model_name="gone", name="gone", host="10.0.0.9")
-    fine = [_server(host="10.0.0.1"), _server(host="10.0.0.2")]
+    broken = _server(model_name="gone", name="gone", host="203.0.113.109")
+    fine = [_server(host="203.0.113.101"), _server(host="203.0.113.102")]
     for s in (broken, *fine):
         s.state = HEALTHY
     # "gone" is not in models.yaml, so its body cannot be built.
@@ -171,10 +171,10 @@ def test_one_failing_deployment_does_not_stop_the_rest(caplog):
     with caplog.at_level("ERROR", logger="llmao.proxy.deployments"):
         asyncio.run(be.sync_selfhost())
     posted = [c.json["litellm_params"]["api_base"] for c in be._transport.calls if c.path == "model/new"]
-    assert posted == ["http://10.0.0.1:8001/v1", "http://10.0.0.2:8001/v1"]
+    assert posted == ["http://203.0.113.101:8001/v1", "http://203.0.113.102:8001/v1"]
     assert [d.in_litellm for d in fleet.deployments] == [False, True, True]
     # Says which deployment, so the log points at the cause.
-    assert "add_deployment failed for gone on 10.0.0.9:8001" in caplog.text
+    assert "add_deployment failed for gone on 203.0.113.109:8001" in caplog.text
 
 
 def test_sync_selfhost_deletes_when_down():
@@ -185,7 +185,9 @@ def test_sync_selfhost_deletes_when_down():
     }
     fleet = Fleet(CFG, [s], models=models)
     _registered(fleet.deployments[0])
-    be = _manager(fleet, _litellm(_info("10.0.0.1", 8001, model_id="abc", stamp="http://10.0.0.1:8001")["data"]))
+    be = _manager(
+        fleet, _litellm(_info("203.0.113.101", 8001, model_id="abc", stamp="http://203.0.113.101:8001")["data"])
+    )
     asyncio.run(be.sync_selfhost())
     # The id lookup, the delete, and the read that confirms it.
     assert _paths(be) == ["model/info", "model/delete", "model/info"]
@@ -202,7 +204,9 @@ def test_sync_selfhost_deletes_a_rental_no_provider_lists():
     }
     fleet = Fleet(CFG, [s], models=models)
     _registered(fleet.deployments[0])
-    be = _manager(fleet, _litellm(_info("10.0.0.1", 8001, model_id="abc", stamp="http://10.0.0.1:8001")["data"]))
+    be = _manager(
+        fleet, _litellm(_info("203.0.113.101", 8001, model_id="abc", stamp="http://203.0.113.101:8001")["data"])
+    )
     asyncio.run(be.sync_selfhost())
     assert fleet.deployments[0].in_litellm is False
     assert "model/delete" in _paths(be)
@@ -221,7 +225,7 @@ def test_a_serving_rental_no_provider_lists_keeps_its_route():
     models = {"gemma4-26b": Box(litellm_params=Box(model="hosted_vllm/gemma4-26b"))}
     fleet = Fleet(CFG, [s], models=models)
     _registered(fleet.deployments[0])
-    be = _manager(fleet, _info("10.0.0.1", 8001, model_id="abc"))
+    be = _manager(fleet, _info("203.0.113.101", 8001, model_id="abc"))
     asyncio.run(be.sync_selfhost())
     assert fleet.deployments[0].in_litellm is True
     assert "model/delete" not in _paths(be)
@@ -310,7 +314,7 @@ def _info(host: str, port: int, *, model_id: str | None = None, stamp: str | Non
 
 def _listen_and_public():
     """A Vast-style server: listens on 10100, published on 12711."""
-    s = _server(host="10.0.0.7", listen_port=10100, public_port=12711)
+    s = _server(host="203.0.113.107", listen_port=10100, public_port=12711)
     s.state = HEALTHY
     models = {"gemma4-26b": Box(litellm_params=Box(model="hosted_vllm/gemma4-26b"))}
     return Fleet(CFG, [s], models=models)
@@ -320,9 +324,9 @@ def test_the_stamp_is_the_listen_url_not_the_public_one():
     """A Vast remap changes the public port LiteLLM dials; the stamp does not move."""
     fleet = _listen_and_public()
     body = _manager(fleet).deployment_body(fleet.deployments[0])
-    assert body["litellm_params"]["api_base"] == "http://10.0.0.7:12711/v1"
-    assert body["model_info"]["asf_api_base"] == "http://10.0.0.7:12711"
-    assert body["model_info"]["llmao_key"] == "http://10.0.0.7:10100"
+    assert body["litellm_params"]["api_base"] == "http://203.0.113.107:12711/v1"
+    assert body["model_info"]["asf_api_base"] == "http://203.0.113.107:12711"
+    assert body["model_info"]["llmao_key"] == "http://203.0.113.107:10100"
 
 
 def test_a_stamped_deployment_is_found_after_a_remap():
@@ -337,8 +341,12 @@ def test_a_stamped_deployment_is_found_after_a_remap():
     _registered(dep)
     stale = {
         "model_name": "gemma4-26b",
-        "litellm_params": {"api_base": "http://10.0.0.7:11111/v1"},
-        "model_info": {"id": "old", "asf_api_base": "http://10.0.0.7:11111", "llmao_key": "http://10.0.0.7:10100"},
+        "litellm_params": {"api_base": "http://203.0.113.107:11111/v1"},
+        "model_info": {
+            "id": "old",
+            "asf_api_base": "http://203.0.113.107:11111",
+            "llmao_key": "http://203.0.113.107:10100",
+        },
     }
     be = _manager(fleet, _litellm([stale]))
     asyncio.run(be.sync_selfhost())
@@ -354,12 +362,12 @@ def test_a_stamp_for_another_key_is_not_this_deployment():
     dep.vllm.state = UNHEALTHY
     row = {
         "model_name": "gemma4-26b",
-        "litellm_params": {"api_base": "http://10.0.0.7:12711/v1"},
-        "model_info": {"id": "theirs", "llmao_key": "http://10.0.0.8:8001"},
+        "litellm_params": {"api_base": "http://203.0.113.107:12711/v1"},
+        "model_info": {"id": "theirs", "llmao_key": "http://203.0.113.108:8001"},
     }
     snapshot = deployments_from_model_info({"data": [row]}, now=0.0)
     (theirs,) = snapshot.rows
-    assert theirs.key == DeploymentKey("http://10.0.0.8:8001", "gemma4-26b") != dep.key
+    assert theirs.key == DeploymentKey("http://203.0.113.108:8001", "gemma4-26b") != dep.key
     assert not snapshot.has(dep.key)
     assert snapshot.under(dep.key) == ()
     # Unstamped at its address: nobody's, whatever the address says (the backfill
@@ -368,13 +376,13 @@ def test_a_stamp_for_another_key_is_not_this_deployment():
     be = _manager(fleet, _litellm([row]))
     assert asyncio.run(be.delete_deployment(dep.key)) is False
     assert dep.in_litellm is False
-    assert [o.deployment.display for o in fleet.orphans] == ["10.0.0.7:12711"]
+    assert [o.deployment.display for o in fleet.orphans] == ["203.0.113.107:12711"]
     assert "model/delete" not in _paths(be)
 
 
 def test_sync_selfhost_does_not_repost_the_same_deployment():
     fleet = _listen_and_public()
-    be = _manager(fleet, _info("10.0.0.7", 12711, model_id="mine", stamp="http://10.0.0.7:10100"))
+    be = _manager(fleet, _info("203.0.113.107", 12711, model_id="mine", stamp="http://203.0.113.107:10100"))
     asyncio.run(be.sync_selfhost())
     assert "model/new" not in _paths(be)
     assert fleet.deployments[0].in_litellm is True
@@ -386,8 +394,8 @@ def test_duplicates_under_one_key_are_skew_and_all_go_together():
     (dep,) = fleet.deployments
     copy = {
         "model_name": "gemma4-26b",
-        "litellm_params": {"api_base": "http://10.0.0.7:12711/v1"},
-        "model_info": {"llmao_key": "http://10.0.0.7:10100"},
+        "litellm_params": {"api_base": "http://203.0.113.107:12711/v1"},
+        "model_info": {"llmao_key": "http://203.0.113.107:10100"},
     }
     rows = [{**copy, "model_info": {**copy["model_info"], "id": n}} for n in ("one", "two")]
     be = _manager(fleet, _litellm(rows))
@@ -405,10 +413,10 @@ def test_duplicates_under_one_key_are_skew_and_all_go_together():
 def test_a_deployment_at_the_listen_port_does_not_stand_in_for_the_reachable_one():
     """Off the rental the listen port is unreachable, so the server is registered properly."""
     fleet = _listen_and_public()
-    be = _manager(fleet, _info("10.0.0.7", 10100))
+    be = _manager(fleet, _info("203.0.113.107", 10100))
     asyncio.run(be.sync_selfhost())
     posted = [c.json["litellm_params"]["api_base"] for c in be._transport.calls if c.path == "model/new"]
-    assert posted == ["http://10.0.0.7:12711/v1"]
+    assert posted == ["http://203.0.113.107:12711/v1"]
 
 
 def test_unstamped_rows_at_our_own_address_are_orphans():
@@ -417,14 +425,14 @@ def test_unstamped_rows_at_our_own_address_are_orphans():
     (dep,) = fleet.deployments
     info = {
         "data": [
-            {"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://10.0.0.7:12711/v1"}},
-            {"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://10.0.0.7:10100/v1"}},
+            {"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://203.0.113.107:12711/v1"}},
+            {"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://203.0.113.107:10100/v1"}},
         ]
     }
     be = _manager(fleet, info)
     asyncio.run(be.check_config_skew())
     assert dep.in_litellm is False
-    assert [o.deployment.display for o in fleet.orphans] == ["10.0.0.7:12711", "10.0.0.7:10100"]
+    assert [o.deployment.display for o in fleet.orphans] == ["203.0.113.107:12711", "203.0.113.107:10100"]
 
 
 def test_where_the_ports_are_one_the_stamp_is_the_listen_url_all_the_same():
@@ -439,11 +447,11 @@ def test_where_the_ports_are_one_the_stamp_is_the_listen_url_all_the_same():
 
 
 def test_other_port_is_not_this_deployment():
-    s = _server(host="10.1.2.3", listen_port=8001, public_port=18001)
+    s = _server(host="203.0.113.123", listen_port=8001, public_port=18001)
     s.state = HEALTHY
     models = {"gemma4-26b": Box(litellm_params=Box(model="hosted_vllm/gemma4-26b"))}
     fleet = Fleet(CFG, [s], models=models)
-    be = _manager(fleet, _info("10.1.2.3", 19999))
+    be = _manager(fleet, _info("203.0.113.123", 19999))
     asyncio.run(be.sync_selfhost())
     assert "model/new" in _paths(be)
 
@@ -560,11 +568,11 @@ def test_health_on_a_shared_api_base_is_per_model():
 
 def _unplaced():
     """A rental whose public port is not known this pass, after an earlier pass knew it."""
-    rental = _server(host="10.0.0.5", listen_port=8001, public_port=None)
+    rental = _server(host="203.0.113.105", listen_port=8001, public_port=None)
     rental.state = HEALTHY
     fleet = Fleet(CFG, [rental], models={"gemma4-26b": Box(litellm_params=Box(model="hosted_vllm/gemma4-26b"))})
     (dep,) = fleet.deployments
-    _registered(dep, api_base="http://10.0.0.5:41234")
+    _registered(dep, api_base="http://203.0.113.105:41234")
     _health(dep, True, at=1000.0)
     return fleet, dep
 
@@ -576,28 +584,28 @@ def test_an_unknown_address_is_found_by_its_stamp():
         "data": [
             {
                 "model_name": "gemma4-26b",
-                "litellm_params": {"api_base": "http://10.0.0.5:41234/v1"},
-                "model_info": {"id": "mine", "llmao_key": "http://10.0.0.5:8001"},
+                "litellm_params": {"api_base": "http://203.0.113.105:41234/v1"},
+                "model_info": {"id": "mine", "llmao_key": "http://203.0.113.105:8001"},
             },
             # Somebody else's: a host the fleet does not have.
-            {"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://10.0.0.99:8001/v1"}},
+            {"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://203.0.113.199:8001/v1"}},
         ]
     }
     be = _manager(fleet, info)
     asyncio.run(be.check_config_skew())
     assert dep.in_litellm is True
-    assert [o.deployment.display for o in fleet.orphans] == ["10.0.0.99:8001"]
+    assert [o.deployment.display for o in fleet.orphans] == ["203.0.113.199:8001"]
 
 
 def test_an_unknown_address_is_not_found_by_an_unstamped_row_on_its_listen_port():
     """Off the rental the listen port is unreachable, and an unstamped row there is nobody's anyway."""
     fleet, dep = _unplaced()
     dep.litellm = ()
-    info = {"data": [{"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://10.0.0.5:8001/v1"}}]}
+    info = {"data": [{"model_name": "gemma4-26b", "litellm_params": {"api_base": "http://203.0.113.105:8001/v1"}}]}
     be = _manager(fleet, info)
     asyncio.run(be.check_config_skew())
     assert dep.in_litellm is False
-    assert [o.deployment.display for o in fleet.orphans] == ["10.0.0.5:8001"]
+    assert [o.deployment.display for o in fleet.orphans] == ["203.0.113.105:8001"]
 
 
 def test_an_unknown_address_keeps_its_last_litellm_health():
@@ -618,7 +626,9 @@ def test_sync_selfhost_drops_a_rental_that_rejects_our_key():
     models = {"gemma4-26b": Box(litellm_params=Box(model="hosted_vllm/gemma4-26b"))}
     fleet = Fleet(CFG, [s], models=models)
     _registered(fleet.deployments[0])
-    be = _manager(fleet, _litellm(_info("10.0.0.1", 8001, model_id="abc", stamp="http://10.0.0.1:8001")["data"]))
+    be = _manager(
+        fleet, _litellm(_info("203.0.113.101", 8001, model_id="abc", stamp="http://203.0.113.101:8001")["data"])
+    )
     asyncio.run(be.sync_selfhost())
     assert fleet.deployments[0].in_litellm is False
     assert "model/delete" in _paths(be)

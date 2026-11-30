@@ -23,7 +23,7 @@ import httpx
 
 from llmao.vllm_client import VllmProbe, probe
 
-ROOT = "http://10.0.0.1:8001"
+ROOT = "http://203.0.113.101:8001"
 MODELS = {"data": [{"id": "google/gemma", "max_model_len": 131072}]}
 
 

@@ -83,7 +83,7 @@ def test_unknown_host():
     models = load_models(EXAMPLE)
     validate_fleet(cfg, models=models)
     with pytest.raises(UnknownHostError):
-        config_for_host("10.0.0.9", models=models, cfg=cfg)
+        config_for_host("203.0.113.109", models=models, cfg=cfg)
 
 
 def test_a_runpod_host_is_keyed_by_pod_id():
@@ -441,7 +441,7 @@ def test_approved_host_gains_the_sibling_port():
 def test_optional_name_two_copies():
     cfg = _cfg(
         {
-            "10.0.0.1": [
+            "203.0.113.101": [
                 ["qwen3-8b", 8001],
                 ["qwen3-8b", 8002, "qwen3-8b-b"],
             ]
@@ -449,7 +449,7 @@ def test_optional_name_two_copies():
     )
     models = load_models(EXAMPLE)
     validate_fleet(cfg, models=models)
-    payload = config_for_host("10.0.0.1", models=models, cfg=cfg)
+    payload = config_for_host("203.0.113.101", models=models, cfg=cfg)
     assert [s["name"] for s in payload["servers"]] == ["qwen3-8b", "qwen3-8b-b"]
     assert [s["port"] for s in payload["servers"]] == [8001, 8002]
 
@@ -457,7 +457,7 @@ def test_optional_name_two_copies():
 def test_duplicate_name():
     cfg = _cfg(
         {
-            "10.0.0.1": [
+            "203.0.113.101": [
                 ["qwen3-8b", 8001],
                 ["qwen3-8b", 8002],
             ]
@@ -493,7 +493,7 @@ def test_legacy_rentals_need_the_shared_key(legacy_pair):
     cfg.fleet.selfhost_api_key = "sk-shared"
     validate_fleet(cfg, models=models)
     assert vllm_api_key(cfg, host, port) == "sk-shared"
-    assert vllm_api_key(cfg, "10.0.0.1", port) == derive_vllm_api_key("test-vllm-salt", "10.0.0.1", port)
+    assert vllm_api_key(cfg, "203.0.113.101", port) == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", port)
     # A legacy pair on another port is no longer allowed: the last odd-port rental went in 2026-11.
     with pytest.raises(ValueError, match="not one of"):
         validate_fleet(_cfg({host: [["gemma4-26b", 10100]]}), models=models)
@@ -507,7 +507,7 @@ def test_the_bearer_is_minted_once_with_the_intent(legacy_pair):
     executor registers it (deployment_body reads dep.vllm.api_key); neither
     derives anything.
     """
-    cfg = _cfg({"192.0.2.9": [["gemma4-26b", 8001]], "10.0.0.1": [["qwen3-8b", 8001]]})
+    cfg = _cfg({"192.0.2.9": [["gemma4-26b", 8001]], "203.0.113.101": [["qwen3-8b", 8001]]})
     cfg.fleet.selfhost_api_key = "sk-shared"
     cfg.litellm = Box(base_url="http://127.0.0.1:4000", master_key="sk-m", request_timeout_s=5)
     models = load_models(EXAMPLE)
@@ -515,7 +515,7 @@ def test_the_bearer_is_minted_once_with_the_intent(legacy_pair):
     fleet = Fleet.from_cfg(cfg, models=models)
     legacy, other = fleet.deployments
     assert legacy.vllm.api_key == "sk-shared"
-    assert other.vllm.api_key == derive_vllm_api_key("test-vllm-salt", "10.0.0.1", 8001)
+    assert other.vllm.api_key == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8001)
     assert vllm_api_key(cfg, "213.173.110.78", 8003) == "sk-shared"
 
 
@@ -559,7 +559,7 @@ def test_served_window_is_asked_for_with_the_working_key(legacy_pair):
 
 
 def test_listen_port_outside_the_set_fails():
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8004]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8004]]})
     with pytest.raises(ValueError, match="not one of 8001, 8002, 8003"):
         validate_fleet(cfg, models=load_models(EXAMPLE))
 
@@ -567,7 +567,7 @@ def test_listen_port_outside_the_set_fails():
 def test_fourth_server_fails():
     cfg = _cfg(
         {
-            "10.0.0.1": [
+            "203.0.113.101": [
                 ["qwen3-8b", 8001, "a"],
                 ["qwen3-8b", 8002, "b"],
                 ["gemma4-26b", 8003, "c"],
@@ -582,7 +582,7 @@ def test_fourth_server_fails():
 def test_duplicate_port():
     cfg = _cfg(
         {
-            "10.0.0.1": [
+            "203.0.113.101": [
                 ["gemma4-26b", 8001],
                 ["qwen3-8b", 8001],
             ]
@@ -593,7 +593,7 @@ def test_duplicate_port():
 
 
 def test_unknown_model():
-    cfg = _cfg({"10.0.0.1": [["nope", 8001]]})
+    cfg = _cfg({"203.0.113.101": [["nope", 8001]]})
     with pytest.raises(ValueError, match="unknown model"):
         validate_fleet(cfg, models=load_models(EXAMPLE))
 
@@ -619,18 +619,18 @@ def test_rental_name_no_xff():
 
 def test_rental_name_claimed_not_peer():
     """Vast transparent proxy: the TCP peer is not the instance. The header is the name, as given."""
-    assert rental_name(claimed="58020031", remote_addr="10.0.0.9") == "58020031"
-    assert rental_name(claimed=" pod-1 ", remote_addr="10.0.0.9") == "pod-1"
+    assert rental_name(claimed="58020031", remote_addr="203.0.113.109") == "58020031"
+    assert rental_name(claimed=" pod-1 ", remote_addr="203.0.113.109") == "pod-1"
     assert HOST_HEADER == "X-LLMAO-Host"
 
 
 def test_the_payload_carries_the_salt_hmac():
     """The payload carries the salt HMAC, not the legacy shared bearer."""
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8003]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8003]]})
     cfg.fleet.selfhost_api_key = "sk-fleet"
     models = load_models(EXAMPLE)  # definitions carry no api_key
-    payload = config_for_host("10.0.0.1", models=models, cfg=cfg)
-    assert payload["servers"][0]["api_key"] == derive_vllm_api_key("test-vllm-salt", "10.0.0.1", 8003)
+    payload = config_for_host("203.0.113.101", models=models, cfg=cfg)
+    assert payload["servers"][0]["api_key"] == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8003)
     assert payload["servers"][0]["api_key"] != "sk-fleet"
 
 
@@ -638,12 +638,12 @@ def test_the_payload_requires_the_salt():
     """A fleet config that never defines the salt fails at attribute access."""
     cfg = Box(
         {
-            "fleet": {"hosts": {"10.0.0.1": [["qwen3-8b", 8003]]}, **FLEET_KNOBS},
+            "fleet": {"hosts": {"203.0.113.101": [["qwen3-8b", 8003]]}, **FLEET_KNOBS},
             "models_path": str(EXAMPLE),
         }
     )
     with pytest.raises(AttributeError):
-        config_for_host("10.0.0.1", models=load_models(EXAMPLE), cfg=cfg)
+        config_for_host("203.0.113.101", models=load_models(EXAMPLE), cfg=cfg)
 
 
 def test_a_fourth_element_warns_seeds_the_port_and_yields_to_the_listing(caplog):
@@ -652,27 +652,27 @@ def test_a_fourth_element_warns_seeds_the_port_and_yields_to_the_listing(caplog)
     The seed keeps a RunPod rental dialable from startup until its listing is
     first read; after that the listing's port is the port, as for Vast.
     """
-    cfg = _cfg({"192.168.1.4": [["qwen3-8b", 8003, None, 15601]]})
+    cfg = _cfg({"203.0.113.4": [["qwen3-8b", 8003, None, 15601]]})
     with caplog.at_level("WARNING", logger="llmao.fleet"):
         fleet = Fleet.from_cfg(cfg, models=load_models(EXAMPLE))
-    assert "fleet.hosts.192.168.1.4[0]: the fourth element (public port 15601) is deprecated" in caplog.text
+    assert "fleet.hosts.203.0.113.4[0]: the fourth element (public port 15601) is deprecated" in caplog.text
     srv = fleet.servers[0]
     assert srv.public_port == 15601
-    assert srv.api_base == "http://192.168.1.4:15601/v1"
+    assert srv.api_base == "http://203.0.113.4:15601/v1"
 
     # A map that knows nothing about this host leaves the seed; one that does, replaces it.
     _place(fleet, {})
     assert srv.public_port == 15601
-    _place(fleet, {"192.168.1.4": {"8003": 12711}})
+    _place(fleet, {"203.0.113.4": {"8003": 12711}})
     assert srv.public_port == 12711
 
 
 def test_a_port_follows_the_provider_map():
-    cfg = _cfg({"192.168.1.4": [["qwen3-8b", 8003]]})
+    cfg = _cfg({"203.0.113.4": [["qwen3-8b", 8003]]})
     fleet = Fleet.from_cfg(cfg, models=load_models(EXAMPLE))
     srv = fleet.servers[0]
     assert srv.public_port == 8003, "no GPU provider configured: a local fleet, public is listen"
-    _place(fleet, {"192.168.1.4": {"8003": 12711}})
+    _place(fleet, {"203.0.113.4": {"8003": 12711}})
     assert srv.public_port == 12711
 
 
@@ -685,7 +685,7 @@ def test_a_rental_serves_the_name_litellm_asks_for():
     models = load_models(EXAMPLE)
     hosts = {}
     for i, model in enumerate(m for m in models if VllmRecipe.from_model(m) is not None):
-        hosts[f"10.0.0.{i + 1}"] = [[model.model_name, 8001]]
+        hosts[f"203.0.113.{101 + i}"] = [[model.model_name, 8001]]
     cfg = _cfg(hosts)
     validate_fleet(cfg, models=models)
     by_name = {m.model_name: m for m in models}
@@ -699,9 +699,9 @@ def test_a_rental_serves_the_name_litellm_asks_for():
 
 def test_the_rental_is_told_the_kv_cache_its_context_needs():
     models = load_models(EXAMPLE)
-    cfg = _cfg({"10.0.0.1": [["qwen3-8b", 8001]]})
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8001]]})
     validate_fleet(cfg, models=models)
-    (server,) = config_for_host("10.0.0.1", models=models, cfg=cfg)["servers"]
+    (server,) = config_for_host("203.0.113.101", models=models, cfg=cfg)["servers"]
     assert server["kv_bytes_per_token"] == 73728
     assert server["max_model_len"] == 40960
 
@@ -709,13 +709,13 @@ def test_the_rental_is_told_the_kv_cache_its_context_needs():
 def test_a_deployment_is_named_by_its_model_and_its_rental():
     """One spelling for pages and logs: the model, then where. The rental's provider and id
     outlive its address; before a provider places the server, its configured host stands in."""
-    cfg = _cfg({"53865410": [["qwen3-8b", 8001]], "10.0.0.1": [["gemma4-26b", 8001]]})
+    cfg = _cfg({"53865410": [["qwen3-8b", 8001]], "203.0.113.101": [["gemma4-26b", 8001]]})
     models = load_models(EXAMPLE)
     validate_fleet(cfg, models=models)
     fleet = Fleet.from_cfg(cfg, models)
     legacy, named = sorted(fleet.servers, key=lambda s: s.host)
     assert named.label == "qwen3-8b on 53865410:8001"
-    assert legacy.label == "gemma4-26b on 10.0.0.1:8001"
+    assert legacy.label == "gemma4-26b on 203.0.113.101:8001"
     rental = _rental("203.0.113.9", id="53865410")
     assert rental.ident == "Vast 53865410"
     fleet.apply_rentals(ProviderRentals("Vast", {rental.id: rental}))

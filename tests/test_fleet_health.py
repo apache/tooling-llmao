@@ -68,7 +68,7 @@ def _server(**kwargs):
     defaults = dict(
         model_name="gemma4-26b",
         name="gemma4-26b",
-        host="10.0.0.1",
+        host="203.0.113.101",
         listen_port=8001,
         hf_model="google/gemma",
         api_key="sk-x",
@@ -212,13 +212,13 @@ def test_a_stranger_is_a_fetch_whose_name_nothing_intends():
 def test_the_record_is_capped_at_the_oldest_last_seen():
     record = ProvisioningRecord()
     for i in range(FETCH_CAP):
-        record.note(f"10.0.{i // 256}.{i % 256}", now=100 + i)
+        record.note(f"203.0.113.{100 + i}", now=100 + i)
     # The first name seen again is the newest; the second-seen is now the oldest.
-    record.note("10.0.0.0", now=1000)
-    record.note("10.9.9.9", now=2000)
-    assert "10.0.0.1" not in record.fetches
+    record.note("203.0.113.100", now=1000)
+    record.note("203.0.113.99", now=2000)
+    assert "203.0.113.101" not in record.fetches
     assert len(record.fetches) == FETCH_CAP
-    assert record.fetches["10.0.0.0"].count == 2
+    assert record.fetches["203.0.113.100"].count == 2
 
 
 def test_add_refusal_until_serving():
@@ -292,13 +292,17 @@ def test_extra_routes_are_per_port_and_model():
     dep = FleetDeployment.from_vllm(srv)
     fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), servers=[srv], deployments=[dep])
     info = [
-        {"model_name": "other-a", "litellm_params": {"api_base": "http://10.0.0.1:9001/v1"}},
-        {"model_name": "other-b", "litellm_params": {"api_base": "http://10.0.0.1:9002/v1"}},
-        {"model_name": "other-c", "litellm_params": {"api_base": "http://10.0.0.1:9002/v1"}},
+        {"model_name": "other-a", "litellm_params": {"api_base": "http://203.0.113.101:9001/v1"}},
+        {"model_name": "other-b", "litellm_params": {"api_base": "http://203.0.113.101:9002/v1"}},
+        {"model_name": "other-c", "litellm_params": {"api_base": "http://203.0.113.101:9002/v1"}},
     ]
     asyncio.run(_skew_manager(fleet, info)[0].check_config_skew())
     found = {(o.deployment.host, o.deployment.port, o.deployment.model_name) for o in fleet.orphans}
-    assert found == {("10.0.0.1", 9001, "other-a"), ("10.0.0.1", 9002, "other-b"), ("10.0.0.1", 9002, "other-c")}
+    assert found == {
+        ("203.0.113.101", 9001, "other-a"),
+        ("203.0.113.101", 9002, "other-b"),
+        ("203.0.113.101", 9002, "other-c"),
+    }
     assert all(o.passes == 1 for o in fleet.orphans)
     assert SKEW_IN_LITELLM_NOT_IN_CONFIG not in dep.skew
 
@@ -345,7 +349,7 @@ def test_add_calls_deployment_only_when_serving():
 def test_the_server_is_dialed_on_its_public_port():
     s = _server(public_port=41234)
     assert s.listen_port == 8001
-    assert s.api_base == "http://10.0.0.1:41234/v1"
+    assert s.api_base == "http://203.0.113.101:41234/v1"
 
 
 def test_local_from_cfg_public_equals_listen():
@@ -592,7 +596,7 @@ def test_the_served_window_is_read_from_the_root():
     suite stays green.
     """
     calls = []
-    root = "http://10.0.0.1:8001"
+    root = "http://203.0.113.101:8001"
 
     class _Client(StreamsViaGet):
         async def get(self, url, headers=None):
@@ -866,7 +870,7 @@ def test_a_flooding_rental_is_cut_off_rather_than_held():
     from llmao.vllm_client import READ_CAP_BYTES, fetch_served_models
 
     client = _FloodingClient()
-    served = asyncio.run(fetch_served_models(client, "http://10.0.0.1:8001", "sk-x"))
+    served = asyncio.run(fetch_served_models(client, "http://203.0.113.101:8001", "sk-x"))
     # Never raises, and the window stays unknown rather than the rental being trusted.
     assert served.max_model_len is None
     assert client.bytes_offered <= READ_CAP_BYTES + 65536
@@ -880,4 +884,4 @@ def test_the_metrics_read_is_capped_too():
 
     client = _FloodingClient()
     with pytest.raises(httpx.HTTPError):
-        asyncio.run(fetch_metrics(client, "http://10.0.0.1:8001", "sk-x"))
+        asyncio.run(fetch_metrics(client, "http://203.0.113.101:8001", "sk-x"))
