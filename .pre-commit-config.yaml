@@ -58,10 +58,19 @@ repos:
     # The suite is fast, but not as fast as the hooks above, so it runs on push
     # rather than every commit. Enable it with `prek install --hook-type pre-push`.
     # Tests marked ci_only (see pyproject.toml) are left to CI, which runs everything.
+    # The LiteLLM hook tests are the next hook down: they run only when the hook,
+    # its tests or the dependency set changed, because importing LiteLLM costs 8 s.
     - id: pytest
       name: Run the test suite
-      entry: uv run pytest -q -m "not ci_only"
+      entry: uv run pytest -q -m "not ci_only" --ignore tests/test_litellm_hooks.py
       language: system
       stages: [pre-push]
       pass_filenames: false
       always_run: true
+    - id: pytest-litellm-hooks
+      name: Run the LiteLLM hook tests (the hook or the dependencies changed)
+      entry: uv run pytest -q tests/test_litellm_hooks.py
+      language: system
+      stages: [pre-push]
+      pass_filenames: false
+      files: ^(litellm_hooks\.py|tests/test_litellm_hooks\.py|uv\.lock)$

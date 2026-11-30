@@ -44,7 +44,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 import httpx
-import litellm
 import pytest
 import yaml
 
@@ -129,6 +128,9 @@ def test_chat_template_kwargs_enable_thinking_survives_proxy_http(mock_backend_u
             yaml.dump(config, f)
             config_path = f.name
 
+        # Imported here, not at the top: importing litellm costs 8 s, and this
+        # module is collected on every pre-push run with its tests deselected.
+        import litellm
         from litellm.proxy.proxy_server import app, initialize
 
         orig_drop = getattr(litellm, "drop_params", False)
