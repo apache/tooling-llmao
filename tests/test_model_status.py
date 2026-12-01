@@ -115,26 +115,25 @@ def _self(**kw) -> FleetDeployment:
         kv_cache_tokens=40960 * 4,
     )
     base.update(kw)
-    return _observed(FleetDeployment(_intent(model_name=MODEL)), **base)
+    return _observed(FleetDeployment(_intent(model_name=MODEL), **vars(CFG)), **base)
 
 
 def _commercial(**kw) -> FleetDeployment:
     """A provider line's deployment, with nothing observed unless the test says otherwise."""
-    return _observed(
-        FleetDeployment(provider_intent("example", MODEL, f"example/{MODEL}", "https://api.example/v1")), **kw
-    )
+    intent = provider_intent("example", MODEL, f"example/{MODEL}", "https://api.example/v1")
+    return _observed(FleetDeployment(intent, **vars(CFG)), **kw)
 
 
 def test_fleet_fixture_rollup_is_degraded():
     """3 healthy, 3 loading, 1 unhealthy. One healthy row is skewed."""
-    views = []
+    deps = []
     for i in range(3):
         extra = {}
         if i == 0:
             extra = {"litellm_healthy": False}
-        views.append(_self(context_window=40960 - i, **extra).status(CFG, NOW))
+        deps.append(_self(context_window=40960 - i, **extra))
     for _ in range(3):
-        views.append(
+        deps.append(
             _self(
                 probe_ok=None,
                 last_ok=None,
@@ -143,20 +142,18 @@ def test_fleet_fixture_rollup_is_degraded():
                 litellm_healthy=None,
                 litellm_health_at=None,
                 config_served_at=NOW - 60,
-            ).status(CFG, NOW)
+            )
         )
-    views.append(
-        _self(probe_ok=False, fails=CFG.health_fail_threshold, last_ok=NOW - 100, litellm_healthy=True).status(CFG, NOW)
-    )
+    deps.append(_self(probe_ok=False, fails=CFG.health_fail_threshold, last_ok=NOW - 100, litellm_healthy=True))
 
-    lifecycles = [v.lifecycle for v in views]
+    lifecycles = [v.lifecycle(NOW) for v in deps]
     assert lifecycles.count(HEALTHY) == 3
     assert lifecycles.count(LOADING) == 3
     assert lifecycles.count(UNHEALTHY) == 1
-    assert views[0].skew == (SKEW_VLLM_UP_LITELLM_DOWN,)
-    assert all(not v.skew for v in views[1:4])
+    assert deps[0].badges(NOW) == (SKEW_VLLM_UP_LITELLM_DOWN,)
+    assert all(not v.badges(NOW) for v in deps[1:4])
 
-    summary = model_status(MODEL, views)
+    summary = model_status(MODEL, deps, now=NOW)
     assert summary.rollup == DEGRADED
     assert summary.privacy == PRIVATE
     assert summary.context_window == 40958
@@ -165,51 +162,51 @@ def test_fleet_fixture_rollup_is_degraded():
 
 
 def test_loading_is_not_a_missing_route_badge():
-    view = _self(
+    dep = _self(
         probe_ok=False,
         fails=1,
         last_ok=None,
         in_litellm=False,
         litellm_healthy=None,
         litellm_health_at=None,
-    ).status(CFG, NOW)
-    assert view.lifecycle == LOADING
-    assert view.skew == ()
-    assert view.counted is False
+    )
+    assert dep.lifecycle(NOW) == LOADING
+    assert dep.badges(NOW) == ()
+    assert dep.counted(NOW) is False
 
 
 def test_grace_expired_without_success_is_stalled():
-    view = _self(probe_ok=False, fails=1, last_ok=None, config_served_at=NOW - CFG.health_grace_s).status(CFG, NOW)
-    assert view.lifecycle == STALLED
-    assert view.counted is False
+    dep = _self(probe_ok=False, fails=1, last_ok=None, config_served_at=NOW - CFG.health_grace_s)
+    assert dep.lifecycle(NOW) == STALLED
+    assert dep.counted(NOW) is False
 
 
 def test_no_config_served_is_awaiting():
     # No GET /vllm/config since we started: the rental has not contacted us.
-    view = _self(config_served_at=None, probe_ok=None, last_ok=None, in_litellm=False).status(CFG, NOW)
-    assert view.lifecycle == AWAITING
-    assert view.counted is False
-    assert view.skew == ()
+    dep = _self(config_served_at=None, probe_ok=None, last_ok=None, in_litellm=False)
+    assert dep.lifecycle(NOW) == AWAITING
+    assert dep.counted(NOW) is False
+    assert dep.badges(NOW) == ()
 
 
 def test_restart_recovery_was_serving_now_down():
     # We restarted, no config served yet, but LiteLLM still lists the route
     # and the probe fails: this was serving, so Unhealthy, not Awaiting.
-    view = _self(config_served_at=None, probe_ok=False, fails=CFG.health_fail_threshold, last_ok=None).status(CFG, NOW)
-    assert view.lifecycle == UNHEALTHY
-    assert view.counted is True
-    assert view.skew == (SKEW_VLLM_DOWN_LITELLM_UP,)
+    dep = _self(config_served_at=None, probe_ok=False, fails=CFG.health_fail_threshold, last_ok=None)
+    assert dep.lifecycle(NOW) == UNHEALTHY
+    assert dep.counted(NOW) is True
+    assert dep.badges(NOW) == (SKEW_VLLM_DOWN_LITELLM_UP,)
 
 
 def test_awaiting_needs_no_probe():
     # Same as awaiting, but the first probe already failed and the rental is not
     # in LiteLLM: still Awaiting contact, the failure is expected.
-    view = _self(config_served_at=None, probe_ok=False, fails=1, last_ok=None, in_litellm=False).status(CFG, NOW)
-    assert view.lifecycle == AWAITING
+    dep = _self(config_served_at=None, probe_ok=False, fails=1, last_ok=None, in_litellm=False)
+    assert dep.lifecycle(NOW) == AWAITING
 
 
 def test_config_served_within_grace_is_loading():
-    view = _self(
+    dep = _self(
         config_served_at=NOW - 10,
         probe_ok=False,
         fails=1,
@@ -217,64 +214,64 @@ def test_config_served_within_grace_is_loading():
         in_litellm=False,
         litellm_healthy=None,
         litellm_health_at=None,
-    ).status(CFG, NOW)
-    assert view.lifecycle == LOADING
-    assert view.counted is False
+    )
+    assert dep.lifecycle(NOW) == LOADING
+    assert dep.counted(NOW) is False
 
 
 def test_healthy_probe_wins_without_config_served():
     # The rental answers a health probe (e.g. it was booted out-of-band). Healthy
     # comes from the probe alone; the missing fetch does not hold it back.
-    view = _self(config_served_at=None, in_litellm=False, litellm_healthy=None).status(CFG, NOW)
-    assert view.lifecycle == HEALTHY
+    dep = _self(config_served_at=None, in_litellm=False, litellm_healthy=None)
+    assert dep.lifecycle(NOW) == HEALTHY
 
 
 def test_reached_does_not_change_lifecycle_once_loading_started():
     # 503 while the model loads versus no connection: with the config fetch as
     # the loading start both are Loading; the detail only changes what the page says.
     for reached in (True, False):
-        view = _self(probe_ok=False, fails=1, last_ok=None, in_litellm=False, reached=reached).status(CFG, NOW)
-        assert view.lifecycle == LOADING
-        assert view.reached is reached
+        dep = _self(probe_ok=False, fails=1, last_ok=None, in_litellm=False, reached=reached)
+        assert dep.lifecycle(NOW) == LOADING
+        assert dep.reached is reached
 
 
 def test_under_fail_threshold_stays_healthy():
-    view = _self(probe_ok=False, fails=CFG.health_fail_threshold - 1, last_ok=NOW - 50).status(CFG, NOW)
-    assert view.lifecycle == HEALTHY
-    assert view.counted is True
+    dep = _self(probe_ok=False, fails=CFG.health_fail_threshold - 1, last_ok=NOW - 50)
+    assert dep.lifecycle(NOW) == HEALTHY
+    assert dep.counted(NOW) is True
 
 
 def test_stale_vllm_is_excluded():
     age = CFG.health_fail_threshold * CFG.health_interval_s + 1
-    view = _self(vllm_probed_at=NOW - age).status(CFG, NOW)
-    assert view.lifecycle == HEALTHY
-    assert view.vllm_signal == "unknown"
-    assert view.counted is False
-    summary = model_status(MODEL, [view])
+    dep = _self(vllm_probed_at=NOW - age)
+    assert dep.lifecycle(NOW) == HEALTHY
+    assert dep.vllm_signal(NOW) == "unknown"
+    assert dep.counted(NOW) is False
+    summary = model_status(MODEL, [dep], now=NOW)
     assert summary.rollup == UNAVAILABLE
     assert summary.concurrency is None
     assert summary.privacy == PRIVATE
 
 
 def test_commercial_configured_is_not_counted_and_both_kinds_are_mixed():
-    commercial = _commercial(context_window=200_000).status(CFG, NOW)
-    assert commercial.lifecycle == CONFIGURED
-    assert commercial.counted is False
-    assert commercial.skew == (SKEW_INTENDED_NOT_IN_LITELLM,)
+    commercial = _commercial(context_window=200_000)
+    assert commercial.lifecycle(NOW) == CONFIGURED
+    assert commercial.counted(NOW) is False
+    assert commercial.badges(NOW) == (SKEW_INTENDED_NOT_IN_LITELLM,)
 
-    healthy_rental = _self().status(CFG, NOW)
+    healthy_rental = _self()
     up_commercial = _commercial(
         in_litellm=True,
         litellm_healthy=True,
         litellm_health_at=NOW,
         context_window=8000,
-    ).status(CFG, NOW)
-    summary = model_status(MODEL, [healthy_rental, up_commercial])
+    )
+    summary = model_status(MODEL, [healthy_rental, up_commercial], now=NOW)
     assert summary.privacy == MIXED
     # The external row is configured even while LiteLLM does not have it.
-    down_commercial = _commercial(context_window=200_000).status(CFG, NOW)
-    assert model_status(MODEL, [healthy_rental, down_commercial]).privacy == MIXED
-    assert model_status(MODEL, [up_commercial]).privacy == EXTERNAL
+    down_commercial = _commercial(context_window=200_000)
+    assert model_status(MODEL, [healthy_rental, down_commercial], now=NOW).privacy == MIXED
+    assert model_status(MODEL, [up_commercial], now=NOW).privacy == EXTERNAL
     assert summary.rollup == AVAILABLE
     # Minimum across healthy deployments. The commercial window is the smaller one.
     assert summary.context_window == 8000
@@ -283,26 +280,24 @@ def test_commercial_configured_is_not_counted_and_both_kinds_are_mixed():
 
 
 def test_duplicates_are_a_badge_only():
-    doubled = _self(litellm_copies=2).status(CFG, NOW)
-    assert doubled.lifecycle == HEALTHY
-    assert doubled.counted is True
-    assert doubled.skew == (SKEW_DUPLICATED,)
+    doubled = _self(litellm_copies=2)
+    assert doubled.lifecycle(NOW) == HEALTHY
+    assert doubled.counted(NOW) is True
+    assert doubled.badges(NOW) == (SKEW_DUPLICATED,)
 
 
 def test_an_orphan_poisons_privacy():
     """LiteLLM sends requests somewhere nothing intends, so the name is MIXED until an admin acts."""
-    hosted = _self().status(CFG, NOW)
-    assert model_status(MODEL, [hosted]).privacy == PRIVATE
-    assert model_status(MODEL, [hosted], orphaned=True).privacy == MIXED
-    assert model_status(MODEL, [], orphaned=True).privacy == MIXED
+    hosted = _self()
+    assert model_status(MODEL, [hosted], now=NOW).privacy == PRIVATE
+    assert model_status(MODEL, [hosted], orphaned=True, now=NOW).privacy == MIXED
+    assert model_status(MODEL, [], orphaned=True, now=NOW).privacy == MIXED
 
 
 def test_vllm_down_litellm_up():
-    view = _self(probe_ok=False, fails=CFG.health_fail_threshold, last_ok=NOW - 20, litellm_healthy=True).status(
-        CFG, NOW
-    )
-    assert view.lifecycle == UNHEALTHY
-    assert view.skew == (SKEW_VLLM_DOWN_LITELLM_UP,)
+    dep = _self(probe_ok=False, fails=CFG.health_fail_threshold, last_ok=NOW - 20, litellm_healthy=True)
+    assert dep.lifecycle(NOW) == UNHEALTHY
+    assert dep.badges(NOW) == (SKEW_VLLM_DOWN_LITELLM_UP,)
 
 
 def test_not_reached_with_no_loading_start_runs_out_of_grace():
@@ -310,62 +305,62 @@ def test_not_reached_with_no_loading_start_runs_out_of_grace():
     # rental that died before a restart, or one whose deployment is already
     # gone. Awaiting until health_grace_s after the first attempt, then
     # Stalled, so the unlisted sentence has a lifecycle to hang on.
-    def view(**kw):
+    def dep(**kw):
         base = dict(config_served_at=None, probe_ok=False, fails=3, last_ok=None, in_litellm=False, reached=False)
         base.update(kw)
-        return _self(**base).status(CFG, NOW)
+        return _self(**base)
 
-    assert view(first_probed_at=None).lifecycle == AWAITING
-    assert view(first_probed_at=NOW - CFG.health_grace_s + 1).lifecycle == AWAITING
-    assert view(first_probed_at=NOW - CFG.health_grace_s).lifecycle == STALLED
+    assert dep(first_probed_at=None).lifecycle(NOW) == AWAITING
+    assert dep(first_probed_at=NOW - CFG.health_grace_s + 1).lifecycle(NOW) == AWAITING
+    assert dep(first_probed_at=NOW - CFG.health_grace_s).lifecycle(NOW) == STALLED
     # A 503 reaches: the rental is there, so it is not on this clock. That probe
     # is a loading start, and the grace runs from it instead.
     reached = dict(first_probed_at=NOW - CFG.health_grace_s, reached=True)
-    assert view(first_reached_at=NOW - 1, **reached).lifecycle == LOADING
-    assert view(first_reached_at=NOW - CFG.health_grace_s, **reached).lifecycle == STALLED
+    assert dep(first_reached_at=NOW - 1, **reached).lifecycle(NOW) == LOADING
+    assert dep(first_reached_at=NOW - CFG.health_grace_s, **reached).lifecycle(NOW) == STALLED
     # In LiteLLM and down is Unhealthy at once, as before; the clock is for after the delete.
-    assert view(first_probed_at=NOW - 1, in_litellm=True).lifecycle == UNHEALTHY
+    assert dep(first_probed_at=NOW - 1, in_litellm=True).lifecycle(NOW) == UNHEALTHY
 
 
 def test_a_reached_probe_starts_loading_without_a_config_fetch():
     # An approved host that fetched its config before a restart never fetches
     # again. Its 503 is the loading start: Loading inside the grace of it,
     # Stalled past it. With both starts, the earlier one is the start.
-    def view(**kw):
+    def dep(**kw):
         base = dict(config_served_at=None, probe_ok=False, fails=1, last_ok=None, in_litellm=False, reached=True)
         base.update(kw)
-        return _self(**base).status(CFG, NOW)
+        return _self(**base)
 
-    assert view(first_reached_at=NOW - 10).lifecycle == LOADING
-    assert view(first_reached_at=NOW - CFG.health_grace_s).lifecycle == STALLED
-    assert view(first_reached_at=NOW - 10, config_served_at=NOW - CFG.health_grace_s).lifecycle == STALLED
-    assert view(first_reached_at=NOW - CFG.health_grace_s, config_served_at=NOW - 10).lifecycle == STALLED
+    assert dep(first_reached_at=NOW - 10).lifecycle(NOW) == LOADING
+    assert dep(first_reached_at=NOW - CFG.health_grace_s).lifecycle(NOW) == STALLED
+    assert dep(first_reached_at=NOW - 10, config_served_at=NOW - CFG.health_grace_s).lifecycle(NOW) == STALLED
+    assert dep(first_reached_at=NOW - CFG.health_grace_s, config_served_at=NOW - 10).lifecycle(NOW) == STALLED
     # In LiteLLM too: a rental that answers is loading, not down; Stalled deletes it later.
-    assert view(first_reached_at=NOW - 10, in_litellm=True).lifecycle == LOADING
+    assert dep(first_reached_at=NOW - 10, in_litellm=True).lifecycle(NOW) == LOADING
 
 
 def test_a_refused_key_is_rejected_until_unlisted_and_the_passes_run():
     from llmao.model_status import FOREIGN, REJECTED, REJECTED_PASSES
 
     def lifecycle(**kw):
-        return _self(probe_ok=True, key_rejected=True, **kw).status(CFG, NOW).lifecycle
+        return _self(probe_ok=True, key_rejected=True, **kw).lifecycle(NOW)
 
     assert lifecycle() == REJECTED
     assert lifecycle(rejected_passes=REJECTED_PASSES * 10) == REJECTED, "a listed host is ours, never Foreign"
     assert lifecycle(unlisted=True, rejected_passes=REJECTED_PASSES - 1) == REJECTED
     assert lifecycle(unlisted=True, rejected_passes=REJECTED_PASSES) == FOREIGN
     # A 200 is Healthy whatever the count says.
-    assert _self(key_rejected=False, rejected_passes=9, unlisted=True).status(CFG, NOW).lifecycle == HEALTHY
+    assert _self(key_rejected=False, rejected_passes=9, unlisted=True).lifecycle(NOW) == HEALTHY
 
 
 def test_rejected_counts_as_down_and_foreign_does_not():
     from llmao.model_status import FOREIGN, REJECTED
 
-    healthy = _self().status(CFG, NOW)
-    rejected = _self(probe_ok=True, key_rejected=True, in_litellm=False).status(CFG, NOW)
-    foreign = _self(probe_ok=True, key_rejected=True, unlisted=True, rejected_passes=3).status(CFG, NOW)
-    assert (rejected.lifecycle, rejected.counted, rejected.skew) == (REJECTED, True, ())
-    assert (foreign.lifecycle, foreign.counted) == (FOREIGN, False)
-    assert model_status(MODEL, [healthy, rejected]).rollup == DEGRADED
-    assert model_status(MODEL, [rejected]).rollup == UNAVAILABLE
-    assert model_status(MODEL, [healthy, foreign]).rollup == AVAILABLE
+    healthy = _self()
+    rejected = _self(probe_ok=True, key_rejected=True, in_litellm=False)
+    foreign = _self(probe_ok=True, key_rejected=True, unlisted=True, rejected_passes=3)
+    assert (rejected.lifecycle(NOW), rejected.counted(NOW), rejected.badges(NOW)) == (REJECTED, True, ())
+    assert (foreign.lifecycle(NOW), foreign.counted(NOW)) == (FOREIGN, False)
+    assert model_status(MODEL, [healthy, rejected], now=NOW).rollup == DEGRADED
+    assert model_status(MODEL, [rejected], now=NOW).rollup == UNAVAILABLE
+    assert model_status(MODEL, [healthy, foreign], now=NOW).rollup == AVAILABLE

@@ -503,9 +503,10 @@ the same `Fleet`; it and its `DeploymentManager`
 confirms every write by re-reading `/model/info`) are the only things
 that write deployments to LiteLLM. The lifecycle and skew rules are
 methods of `FleetDeployment` reading its own stored observations at a
-given clock (`lifecycle`, `status`); `model_status.py` holds the state
-names, the frozen `DeploymentStatus` a read produces, and the roll-up of
-one model's deployments.
+given clock (`lifecycle`, `vllm_signal`, `litellm_signal`, `counted`,
+`badges`), with the four thresholds handed in at construction;
+`model_status.py` holds the state names and the roll-up of one model's
+deployments.
 
 ```mermaid
 classDiagram
@@ -596,7 +597,6 @@ classDiagram
     +read_at
     +under(key)
   }
-  class DeploymentStatus
   class ModelStatus
 
   Fleet "1" *-- "0..n" FleetDeployment : deployments
@@ -608,8 +608,7 @@ classDiagram
   LiteLLMBackend "1" *-- "1" DeploymentManager : deployments
   DeploymentManager ..> LiteLLMDeployments : fetch_deployments()
   Fleet ..> LiteLLMDeployments : update_litellm_deployments()
-  FleetDeployment ..> DeploymentStatus : status()
-  DeploymentStatus ..> ModelStatus : model_status()
+  FleetDeployment ..> ModelStatus : model_status()
 ```
 
 The capacity side has its own small set, all in `llmao/capacity.py` and

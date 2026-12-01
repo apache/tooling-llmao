@@ -21,14 +21,14 @@ import asyncio
 
 from box import Box
 
-from llmao.fleet import ORPHAN_PASSES, Fleet, FleetDeployment
+from llmao.fleet import ORPHAN_PASSES, Fleet
 from llmao.intent import provider_intent
 from llmao.model_status import AWAITING, HEALTHY, SKEW_DUPLICATED, UNHEALTHY
 from llmao.proxy.deployments import ORDER_SELF_HOSTED, ORDER_SPEND, DeploymentManager, deployments_from_model_info
 from llmao.reconcile import DeploymentKey
 from tests.fake_transport import FakeTransport
 from tests.test_fleet import FLEET_KNOBS
-from tests.test_fleet_health import _health, _registered, _server
+from tests.test_fleet_health import _deployment, _health, _registered, _server
 
 CFG = Box(fleet=Box(FLEET_KNOBS))
 
@@ -469,7 +469,7 @@ ACCOUNTS = Box(
 
 
 def _bought(*pds):
-    deps = [FleetDeployment(pd) for pd in pds]
+    deps = [_deployment(pd) for pd in pds]
     models = {pd.model_name: Box(model_name=pd.model_name, model_info=Box()) for pd in pds}
     return Fleet(ACCOUNTS, deps, models=models), deps
 

@@ -51,7 +51,7 @@ from llmao.reconcile import deployment_key, norm_base
 from llmao.vllm_client import VllmProbe, fetch_served_models, parse_max_model_len
 from tests.fake_http import StreamsViaGet
 from tests.fake_transport import FakeTransport
-from tests.test_fleet import FLEET_KNOBS
+from tests.test_fleet import FLEET_KNOBS, THRESHOLDS
 
 
 class _Resp:
@@ -90,8 +90,13 @@ def _intent(
     )
 
 
+def _deployment(intent) -> FleetDeployment:
+    """A deployment with the thresholds Fleet.from_cfg would hand it."""
+    return FleetDeployment(intent, **THRESHOLDS)
+
+
 def _server(**kwargs):
-    return FleetDeployment(_intent(**kwargs))
+    return _deployment(_intent(**kwargs))
 
 
 def _record(
@@ -99,8 +104,6 @@ def _record(
     ok: bool,
     *,
     now: float,
-    grace_s: float = 1800,
-    fail_threshold: int = 3,
     err: str | None = None,
     reached: bool | None = None,
     key_rejected: bool | None = None,
@@ -118,7 +121,7 @@ def _record(
     found = VllmProbe(f"http://{srv.address}:{srv.public_port}", now, reached, ok, None if ok else err or "unhealthy")
     if status is not None:
         found = VllmProbe(found.url, now, reached, ok, found.error, served_status=status)
-    srv.record_probe(found, grace_s=grace_s, fail_threshold=fail_threshold)
+    srv.record_probe(found)
 
 
 def _registered(dep, *, id: str = "id-1", api_base: str | None = None) -> None:
@@ -140,7 +143,7 @@ def test_the_build_is_kept_across_probes_and_a_failed_read_of_it_is_said():
 
     def probe(**fields):
         found = VllmProbe(f"http://{srv.address}:{srv.public_port}", 10.0, True, True, None, **fields)
-        srv.record_probe(found, grace_s=60.0, fail_threshold=3)
+        srv.record_probe(found)
 
     probe(served_status=200, max_model_len=4096, version="0.25.1")
     assert (srv.observed_version, srv.version_error) == ("0.25.1", "")
@@ -154,7 +157,7 @@ def test_the_build_is_kept_across_probes_and_a_failed_read_of_it_is_said():
 
 def test_probe_serving():
     s = _server()
-    _record(s, True, now=100.0, grace_s=1800, fail_threshold=3)
+    _record(s, True, now=100.0)
     assert s.state == HEALTHY
     assert s.last_ok == 100.0
 
@@ -162,25 +165,25 @@ def test_probe_serving():
 def test_starting_inside_grace():
     s = _server()
     s.config_served_at = 0.0
-    _record(s, False, now=10.0, grace_s=1800, fail_threshold=3, err="HTTP 503")
+    _record(s, False, now=10.0, err="HTTP 503")
     assert s.state == LOADING
 
 
 def test_down_after_grace():
     s = _server()
     s.config_served_at = 0.0
-    _record(s, False, now=2000.0, grace_s=1800, fail_threshold=3, err="timeout")
+    _record(s, False, now=2000.0, err="timeout")
     assert s.state == STALLED
 
 
 def test_serving_needs_consecutive_fails():
     s = _server()
     s.config_served_at = 0.0  # rental has already fetched its config
-    _record(s, True, now=1.0, grace_s=1800, fail_threshold=3)
-    _record(s, False, now=2.0, grace_s=1800, fail_threshold=3)
-    _record(s, False, now=3.0, grace_s=1800, fail_threshold=3)
+    _record(s, True, now=1.0)
+    _record(s, False, now=2.0)
+    _record(s, False, now=3.0)
     assert s.state == HEALTHY
-    _record(s, False, now=4.0, grace_s=1800, fail_threshold=3)
+    _record(s, False, now=4.0)
     assert s.state == UNHEALTHY
 
 
@@ -191,9 +194,9 @@ def test_model_rollup_aggregate():
     # state is set the way record_probe would.
     # Probed "now" so the roll-up's staleness check (3 x 45s) keeps the
     # signals fresh.
-    _record(a, True, now=10_000.0, grace_s=1800, fail_threshold=3)
+    _record(a, True, now=10_000.0)
     b.config_served_at = 9_990.0
-    _record(b, False, now=10_000.0, grace_s=1800, fail_threshold=3, err="refused")
+    _record(b, False, now=10_000.0, err="refused")
     cfg = Box({"fleet": dict(FLEET_KNOBS)})
     fleet = Fleet(cfg=cfg, deployments=[a, b])
     assert fleet.model_rollup("gemma4-26b", now=10_000.0).rollup == AVAILABLE
@@ -275,7 +278,7 @@ def test_skew_sentences_replace_old_phrases():
     # The skew runners compute signals at real time.time(), so the probe
     # observation must be fresh for it to count.
     dep.config_served_at = time.time() - 1.0
-    _record(dep, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
+    _record(dep, False, now=time.time(), err="refused")
     assert dep.state == LOADING
     dep.skew = ["missing from LiteLLM", "LiteLLM health disagrees"]
     fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), deployments=[dep])
@@ -284,7 +287,7 @@ def test_skew_sentences_replace_old_phrases():
     # Loading is not a missing-route badge. The old sentence is dropped.
     assert dep.skew == []
     assert "missing from LiteLLM" not in dep.skew
-    _record(dep, True, now=time.time(), grace_s=1800, fail_threshold=3)
+    _record(dep, True, now=time.time())
     assert dep.state == HEALTHY
     asyncio.run(backend.check_config_skew())
     assert dep.skew == [SKEW_INTENDED_NOT_IN_LITELLM]
@@ -293,7 +296,7 @@ def test_skew_sentences_replace_old_phrases():
     asyncio.run(backend.check_health_skew())
     assert SKEW_VLLM_UP_LITELLM_DOWN in dep.skew
     for _ in range(3):
-        _record(dep, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
+        _record(dep, False, now=time.time(), err="refused")
     assert dep.state == UNHEALTHY
     litellm.health = {"healthy_endpoints": [{"api_base": base}], "unhealthy_endpoints": []}
     asyncio.run(backend.check_health_skew())
@@ -393,7 +396,7 @@ def test_local_from_cfg_public_equals_listen():
     fleet.provisioning.note("127.0.0.1", now=1.0)
     fleet.update_config_fetches()
     assert fleet.servers[0].config_served_at == 1.0
-    _record(fleet.servers[0], False, now=2.0, grace_s=1800, fail_threshold=3, err="HTTP 503")
+    _record(fleet.servers[0], False, now=2.0, err="HTTP 503")
     assert fleet.servers[0].state == LOADING
 
 
@@ -430,7 +433,7 @@ def test_an_orphan_serving_the_name_makes_the_model_mixed_once_the_strip_shows_i
     from llmao.proxy.deployments import LiteLLMDeployments
 
     s = _server()
-    _record(s, True, now=time.time(), grace_s=1800, fail_threshold=3)
+    _record(s, True, now=time.time())
     fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), deployments=[s])
     _registered(fleet.deployments[0])
     assert fleet.model_rollup("gemma4-26b").privacy == PRIVATE
@@ -464,10 +467,10 @@ def test_grace_boundary_is_exclusive():
     """
     s = _server()
     s.config_served_at = 0.0
-    _record(s, False, now=1799.0, grace_s=1800, fail_threshold=3, err="refused")
+    _record(s, False, now=1799.0, err="refused")
     assert s.state == LOADING
 
-    _record(s, False, now=1800.0, grace_s=1800, fail_threshold=3, err="refused")
+    _record(s, False, now=1800.0, err="refused")
     assert s.state == STALLED
 
 
@@ -482,11 +485,11 @@ def test_recovers_from_down_on_a_single_probe():
     s = _server()
     s.config_served_at = 0.0
     for _ in range(3):
-        _record(s, False, now=2000.0, grace_s=1800, fail_threshold=3, err="refused")
+        _record(s, False, now=2000.0, err="refused")
     assert s.state == STALLED
     assert s.fails == 3
 
-    _record(s, True, now=2100.0, grace_s=1800, fail_threshold=3)
+    _record(s, True, now=2100.0)
     assert s.state == HEALTHY
     assert s.fails == 0
     assert s.last_error is None
@@ -507,9 +510,9 @@ def test_flapping_settles_rather_than_oscillating_per_probe():
     s.config_served_at = 0.0
     now = 100.0
     for _ in range(10):
-        _record(s, False, now=now, grace_s=1800, fail_threshold=3, err="refused")
+        _record(s, False, now=now, err="refused")
         now += 45.0
-        _record(s, True, now=now, grace_s=1800, fail_threshold=3)
+        _record(s, True, now=now)
         now += 45.0
 
     assert s.state == HEALTHY
@@ -526,10 +529,10 @@ def test_down_stays_down_while_failing():
     s = _server()
     s.config_served_at = 0.0
     for _ in range(3):
-        _record(s, False, now=2000.0, grace_s=1800, fail_threshold=3, err="refused")
+        _record(s, False, now=2000.0, err="refused")
     assert s.state == STALLED
 
-    _record(s, False, now=9999.0, grace_s=1800, fail_threshold=3, err="refused")
+    _record(s, False, now=9999.0, err="refused")
     assert s.state == STALLED
     assert s.fails == 4
 
@@ -545,11 +548,11 @@ def test_never_healthy_rental_goes_starting_then_down():
     s.config_served_at = 0.0
     now = 45.0
     while now < 1800.0:
-        _record(s, False, now=now, grace_s=1800, fail_threshold=3, err="refused")
+        _record(s, False, now=now, err="refused")
         assert s.state == LOADING, f"flipped early at {now}s"
         now += 45.0
 
-    _record(s, False, now=1800.0, grace_s=1800, fail_threshold=3, err="refused")
+    _record(s, False, now=1800.0, err="refused")
     assert s.state == STALLED
 
 
@@ -699,23 +702,23 @@ def test_litellm_is_not_compared_with_the_fleet_before_its_first_pass():
 def test_the_first_probe_starts_the_not_reached_clock():
     s = _server()
     assert s.first_probed_at is None
-    _record(s, False, now=10.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(s, False, now=10.0, err="no connection", reached=False)
     assert (s.state, s.first_probed_at) == (AWAITING, 10.0)
-    _record(s, False, now=1000.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(s, False, now=1000.0, err="no connection", reached=False)
     assert (s.state, s.first_probed_at) == (AWAITING, 10.0)
-    _record(s, False, now=1810.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(s, False, now=1810.0, err="no connection", reached=False)
     assert s.state == STALLED
 
 
 def test_the_first_reached_probe_is_a_loading_start():
     """A 503 with no config fetch: Loading from that answer, Stalled past the grace of it."""
     s = _server()
-    _record(s, False, now=10.0, grace_s=1800, fail_threshold=3, err="503", reached=True)
+    _record(s, False, now=10.0, err="503", reached=True)
     assert (s.state, s.first_reached_at, s.config_served_at) == (LOADING, 10.0, None)
     # The start does not move with later answers, nor with a lost connection.
-    _record(s, False, now=1000.0, grace_s=1800, fail_threshold=3, err="503", reached=True)
+    _record(s, False, now=1000.0, err="503", reached=True)
     assert (s.state, s.first_reached_at) == (LOADING, 10.0)
-    _record(s, False, now=1810.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(s, False, now=1810.0, err="no connection", reached=False)
     assert (s.state, s.first_reached_at) == (STALLED, 10.0)
 
 
@@ -723,12 +726,12 @@ def test_a_rental_healthy_once_in_this_process_has_the_hold_over():
     """After a restart the first Healthy probe is a loading start, so a blip is held over the threshold."""
     s = _server()
     _registered(s)
-    _record(s, True, now=10.0, grace_s=1800, fail_threshold=3, reached=True)
+    _record(s, True, now=10.0, reached=True)
     assert s.state == HEALTHY
-    _record(s, False, now=55.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(s, False, now=55.0, err="no connection", reached=False)
     assert s.state == HEALTHY
     for now in (100.0, 145.0):
-        _record(s, False, now=now, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+        _record(s, False, now=now, err="no connection", reached=False)
     assert s.state == UNHEALTHY
 
 
@@ -814,10 +817,10 @@ def test_rejected_at_an_unlisted_host_becomes_foreign_after_the_passes():
 def test_a_failed_probe_interrupts_the_rejected_run():
     s = _server()
     s.unlisted = True
-    _record(s, True, now=1.0, grace_s=1800, fail_threshold=3, key_rejected=True)
-    _record(s, True, now=2.0, grace_s=1800, fail_threshold=3, key_rejected=True)
+    _record(s, True, now=1.0, key_rejected=True)
+    _record(s, True, now=2.0, key_rejected=True)
     assert (s.state, s.rejected_passes) == (REJECTED, 2)
-    _record(s, False, now=3.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(s, False, now=3.0, err="no connection", reached=False)
     assert s.rejected_passes == 0
     assert s.state != FOREIGN
 

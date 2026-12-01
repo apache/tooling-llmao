@@ -274,7 +274,7 @@ reconcile migration.
 
 - `llmao/model_status.py`: the state names and the roll-up (`model_status`).
 - `llmao/fleet.py`: the lifecycle rules and staleness
-  (`FleetDeployment.lifecycle`, `FleetDeployment.status`),
+  (`FleetDeployment.lifecycle`, the two signals, `counted`, `badges`),
   `FleetDeployment.record_probe` (the counters and the transition log
   lines), `Fleet.probe_all` (when `/v1/models` is asked),
   `Fleet.place_servers` and `apply_rentals` (listed, unlisted, the public

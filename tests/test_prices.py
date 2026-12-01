@@ -29,16 +29,16 @@ from box import Box
 import llmao.fleet
 import llmao.runpod_client
 from llmao.capacity import HOUR_S, HourlyRollup
-from llmao.fleet import UNLISTED_PASSES, Fleet, FleetDeployment
+from llmao.fleet import UNLISTED_PASSES, Fleet
 from llmao.rental import ProviderRentals, Rental, match_rental
 from llmao.runpod_client import fetch_hardware, rentals_from_pods
 from llmao.sampler import MetricsSampler
 from llmao.vast_client import VAST_CONSOLE_URL, rentals_from_body
-from tests.test_fleet_health import _intent
+from tests.test_fleet_health import _deployment, _intent
 
 
 def _server(host, port=8001, *, public_port=None):
-    return FleetDeployment(
+    return _deployment(
         _intent(
             model_name="qwen3-8b",
             name=f"qwen3-8b-{port}",

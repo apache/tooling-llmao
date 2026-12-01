@@ -29,7 +29,7 @@ from llmao.models import load_models
 from llmao.rental import ProviderRentals
 from llmao.vast_client import ports_from_instance, rentals_from_body
 from tests.test_fleet import EXAMPLE, FLEET_KNOBS
-from tests.test_fleet_health import _intent
+from tests.test_fleet_health import _deployment, _intent
 
 INSTANCE = {
     "id": 55406468,
@@ -85,7 +85,7 @@ def test_truncated_page_still_returns_what_we_have(caplog):
 
 
 def _placed(host: str) -> FleetDeployment:
-    s = FleetDeployment(_intent(host=host, public_port=None))
+    s = _deployment(_intent(host=host, public_port=None))
     fleet = Fleet(cfg=None, deployments=[s])
     fleet.apply_rentals(ProviderRentals("Vast", rentals_from_body({"instances": [INSTANCE], "total_instances": 1})))
     return s

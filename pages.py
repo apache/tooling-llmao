@@ -27,6 +27,7 @@ import logging
 import pathlib
 import re
 import shutil
+from collections import Counter
 from urllib.parse import quote, urlsplit
 
 import asfquart
@@ -650,15 +651,7 @@ def _modality_chips(modality: str) -> list[Box]:
 
 def _replica_summary(model_name: str, fleet) -> str:
     """'1 healthy / 3 loading / 1 unhealthy' over the model's deployments."""
-    cfg = fleet.cfg.fleet
-    views = []
-    for dep in fleet.deployments:
-        if dep.model_name != model_name:
-            continue
-        views.append(dep.status(cfg))
-    by_state: dict[str, int] = {}
-    for v in views:
-        by_state[v.lifecycle] = by_state.get(v.lifecycle, 0) + 1
+    by_state = Counter(dep.lifecycle() for dep in fleet.deployments if dep.model_name == model_name)
     order = {state: i for i, state in enumerate(_REPLICA_ORDER)}
     parts = [f"{n} {state}" for state, n in sorted(by_state.items(), key=lambda kv: order.get(kv[0], len(order)))]
     return " / ".join(parts)
@@ -795,18 +788,17 @@ def attention_items(fleet) -> list:
                 actions=admin_actions(fleet, host=machine.name, approve=True),
             )
         )
-    cfg = fleet.cfg.fleet
     for dep in fleet.deployments:
-        view = dep.status(cfg)
+        lifecycle = dep.lifecycle()
         phrases = [SKEW_PHRASE.get(n, n) for n in dep.skew]
         unlisted = dep.unlisted
-        if not _needs_attention(view.lifecycle, dep.skew, unlisted=unlisted):
+        if not _needs_attention(lifecycle, dep.skew, unlisted=unlisted):
             continue
         host = dep.host or ""
         ident = dep.label
-        rest = view.lifecycle.replace("_", " ")
+        rest = lifecycle.replace("_", " ")
         reason = _deployment_reason(dep)
-        if unlisted and view.lifecycle in (STALLED, UNHEALTHY, FOREIGN):
+        if unlisted and lifecycle in (STALLED, UNHEALTHY, FOREIGN):
             # What to do about it: nothing in llmao clears a host that is gone.
             # Only once the rental is also down, or answering as someone else's.
             # A listing gap with the rental still serving, loading, not yet
@@ -816,8 +808,8 @@ def attention_items(fleet) -> list:
             reason = "; ".join(p for p in (reason, "; ".join(phrases)) if p)
         if unlisted:
             kind = "unlisted"
-        elif view.lifecycle in (STALLED, UNHEALTHY, REJECTED):
-            kind = view.lifecycle
+        elif lifecycle in (STALLED, UNHEALTHY, REJECTED):
+            kind = lifecycle
         else:
             kind = "skew"
         items.append(
@@ -1003,7 +995,6 @@ def deployment_rows(fleet, *, admin: bool) -> list:
     apply. ``diags`` is the second line, with empty fields left out.
     """
     rows = []
-    cfg = fleet.cfg.fleet
     # The listings not read lately: a host they lack may be listed after all.
     stale = [listing for listing in fleet.listings() if listing.stale] if admin else []
     for dep in fleet.deployments:
@@ -1102,7 +1093,7 @@ def deployment_rows(fleet, *, admin: bool) -> list:
                 ("Config", f"served {ago(config_ago)}" if ago(config_ago) else "", False),
             ]
             diags = [Box(label=k, value=v, bad=ezt.boolean(bad)) for k, v, bad in fields if v and v != "—"]
-        lifecycle = dep.status(cfg).lifecycle
+        lifecycle = dep.lifecycle()
         rows.append(
             Box(
                 host=host,

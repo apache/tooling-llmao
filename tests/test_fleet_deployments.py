@@ -22,11 +22,11 @@ import re
 import pytest
 from box import Box
 
-from llmao.fleet import Fleet, FleetDeployment, validate_fleet
+from llmao.fleet import Fleet, validate_fleet
 from llmao.intent import provider_intent
 from llmao.models import load_models
 from tests.test_fleet import EXAMPLE, FLEET_KNOBS, _cfg
-from tests.test_fleet_health import _server
+from tests.test_fleet_health import _deployment, _server
 
 
 def test_from_cfg_one_deployment_per_vllm():
@@ -117,6 +117,6 @@ def test_providers_are_validated_at_startup(change, message):
 
 def test_the_servers_are_the_self_hosted_deployments():
     s = _server()
-    bought = FleetDeployment(provider_intent("xai", "grok-4", "xai/grok-4", "https://api.x.ai/v1"))
+    bought = _deployment(provider_intent("xai", "grok-4", "xai/grok-4", "https://api.x.ai/v1"))
     fleet = Fleet(cfg=None, deployments=[s, bought])
     assert fleet.servers == [s]

@@ -49,6 +49,11 @@ FLEET_KNOBS = {
     "skew_interval_s": 180,
     "litellm_health_interval_s": 14400,
 }
+# The four of them the rules read: what Fleet.from_cfg hands each deployment at construction.
+THRESHOLDS = {
+    k: FLEET_KNOBS[k]
+    for k in ("health_grace_s", "health_fail_threshold", "health_interval_s", "litellm_health_interval_s")
+}
 
 
 def _cfg(hosts, models_path=EXAMPLE):
@@ -189,8 +194,7 @@ def test_config_fetch_starts_loading_on_the_approved_host():
     fleet.update_config_fetches()
     assert [s.listen_port for s in fleet.servers] == [8001, 8002]
     assert all(s.config_served_at == 60.0 for s in fleet.servers)
-    view = fleet.deployments[0].status(cfg.fleet, 60.0)
-    assert view.lifecycle == LOADING
+    assert fleet.deployments[0].lifecycle(60.0) == LOADING
     # Copied, not referenced: the record dropping the fetch leaves the start standing.
     fleet.provisioning.fetches.clear()
     fleet.update_config_fetches()
@@ -206,7 +210,7 @@ def test_probe_moves_the_materialized_server_to_healthy():
     fleet.approve_models("198.51.100.8", ["qwen3-8b"])
     srv = fleet.servers[0]
     srv.public_port = 18001
-    _record(srv, True, now=55.0, grace_s=1800, fail_threshold=3, reached=True)
+    _record(srv, True, now=55.0, reached=True)
     assert srv.state == "healthy"
     assert fleet.deployments[0].api_base == "http://198.51.100.8:18001/v1"
 
@@ -720,5 +724,5 @@ def test_a_deployment_is_named_by_its_model_and_its_rental():
     fleet.apply_rentals(ProviderRentals("Vast", {rental.id: rental}))
     assert named.label == "qwen3-8b on Vast 53865410:8001"
     assert sorted(d.label for d in fleet.deployments) == sorted([named.label, legacy.label])
-    bought = FleetDeployment(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"))
+    bought = FleetDeployment(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"), **THRESHOLDS)
     assert bought.label == "grok-4 at xAI"

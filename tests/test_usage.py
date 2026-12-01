@@ -24,11 +24,11 @@ numbers look plausible, and nobody can tell a dropped row from a quiet week.
 import asyncio
 import datetime as dt
 
-from llmao.fleet import Fleet, FleetDeployment
+from llmao.fleet import Fleet
 from llmao.intent import provider_intent
 from llmao.proxy.client import PROJECT_FREE_TIER, UsageManager
 from tests.fake_transport import FakeTransport
-from tests.test_fleet_health import _intent
+from tests.test_fleet_health import _deployment, _intent
 
 NOON = dt.datetime(2026, 10, 12, 12, 0, tzinfo=dt.UTC)
 TODAY = "2026-10-12"
@@ -101,7 +101,7 @@ def _usage(days, *, now=NOON, page_size=1000, window=7):
 
     # gemma runs on our own rental; claude-opus-5 is bought in, through no
     # provider line of ours, so its dollars are money (Fleet.cost_basis).
-    fleet = Fleet(None, [FleetDeployment(_intent(model_name="gemma4-26b"))])
+    fleet = Fleet(None, [_deployment(_intent(model_name="gemma4-26b"))])
     b = UsageManager(FakeTransport(answer), fleet, _Teams(), _Tiers(window))
     b._DAILY_PAGE_SIZE = page_size
     b._now = lambda: now
@@ -235,8 +235,8 @@ def test_a_model_served_both_ways_is_not_called_an_estimate():
     Usage is recorded per name, so the two cannot be told apart, and some of
     those dollars are a bill. Calling the lot an estimate would hide it.
     """
-    ours = FleetDeployment(_intent(model_name="m"))
-    bought = FleetDeployment(provider_intent("bedrock", "m", "bedrock/m", "https://bedrock.example/v1"))
+    ours = _deployment(_intent(model_name="m"))
+    bought = _deployment(provider_intent("bedrock", "m", "bedrock/m", "https://bedrock.example/v1"))
     assert Fleet(None, [ours]).cost_basis("m") == "derived_capacity"
     assert Fleet(None, [ours, bought]).cost_basis("m") is None
     assert Fleet(None, [bought]).cost_basis("m") is None
@@ -467,8 +467,8 @@ def _bought_usage(days):
     b.fleet = Fleet(
         None,
         [
-            FleetDeployment(provider_intent("xai", "grok-4", "xai/grok-4", "https://api.x.ai/v1")),
-            FleetDeployment(
+            _deployment(provider_intent("xai", "grok-4", "xai/grok-4", "https://api.x.ai/v1")),
+            _deployment(
                 provider_intent("openrouter", "grok-4", "openrouter/x-ai/grok-4", "https://openrouter.ai/api/v1")
             ),
         ],

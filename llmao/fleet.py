@@ -76,7 +76,6 @@ from llmao.model_status import (
     SKEW_VLLM_UP_LITELLM_DOWN,
     STALLED,
     UNHEALTHY,
-    DeploymentStatus,
     model_status,
 )
 from llmao.models import VllmRecipe, validate_models, warn_deprecated
@@ -310,6 +309,17 @@ def _tristate(up: bool | None, stale: bool) -> str:
     return SIGNAL_UP if up else SIGNAL_DOWN
 
 
+def _thresholds(cfg: Any) -> Box:
+    """The four knobs the rules read, as values off config.yaml fleet.* (validate_fleet required them)."""
+    fleet = cfg.fleet
+    return Box(
+        health_grace_s=float(fleet.health_grace_s),
+        health_fail_threshold=int(fleet.health_fail_threshold),
+        health_interval_s=float(fleet.health_interval_s),
+        litellm_health_interval_s=float(fleet.litellm_health_interval_s),
+    )
+
+
 class FleetDeployment:
     """One intended LiteLLM deployment, and what has been observed of it.
 
@@ -322,13 +332,31 @@ class FleetDeployment:
     are derived from those reads.
     """
 
-    def __init__(self, intent: IntendedDeployment):
+    def __init__(
+        self,
+        intent: IntendedDeployment,
+        *,
+        health_grace_s: float,
+        health_fail_threshold: int,
+        health_interval_s: float,
+        litellm_health_interval_s: float,
+    ):
         # What config.yaml and models.yaml call for (llmao/intent.py): the
         # identity, the recipe and the bearer of one of our rentals, or a
         # provider's base and model string. Everything configured is read
         # off it, through the properties below; everything else here is
         # observed.
         self.intent = intent
+        # The four knobs the rules read (config.yaml fleet.*), handed in
+        # once, as values: the grace a loading rental gets; the failed
+        # probes that turn a healthy one Unhealthy, which is also the missed
+        # intervals that make a signal stale; and the two intervals the
+        # staleness is measured in. Not facts about the deployment, and
+        # never the config object.
+        self.health_grace_s = float(health_grace_s)
+        self.health_fail_threshold = int(health_fail_threshold)
+        self.health_interval_s = float(health_interval_s)
+        self.litellm_health_interval_s = float(litellm_health_interval_s)
         # --- One of our rentals: the vLLM process. Unset on a provider's. ---
         # Where it is dialed, or None while unknown. A name that is an IP
         # literal is its own address; any other name has none until the
@@ -566,7 +594,7 @@ class FleetDeployment:
             return False
         return served > self.kv_cache_tokens
 
-    def record_probe(self, found: VllmProbe, *, grace_s: float, fail_threshold: int) -> None:
+    def record_probe(self, found: VllmProbe) -> None:
         """One probe pass: keep the probe, step the history, name the state.
 
         ``found.ok`` is a 200 from /health: vLLM says it is up. Not "all is
@@ -617,7 +645,7 @@ class FleetDeployment:
         else:
             self.rejected_passes = 0
         # The probe and the history above are the observation. The name comes from one place.
-        self.state = self.lifecycle(grace_s, fail_threshold, now)
+        self.state = self.lifecycle(now)
         if self.state == HEALTHY and was != HEALTHY:
             _LOGGER.info("fleet server %s healthy", self.label)
         elif self.state in (UNHEALTHY, STALLED) and was not in (UNHEALTHY, STALLED):
@@ -678,65 +706,64 @@ class FleetDeployment:
         return fmt.ago_short(self.litellm_error_at)
 
     # --- The rules: what the observations above say, read at a clock. ---
+    #
+    # Each read takes `now` and nothing else: the thresholds came in at
+    # construction and the observations are on the deployment. Read at the
+    # current time, a Loading deployment that has since outlasted the grace
+    # window reads Stalled without waiting for the next probe.
 
-    def status(self, cfg: object, now: float | None = None) -> DeploymentStatus:
-        """The lifecycle, the two signals and the skew badges, read at `now`.
+    @property
+    def context_window(self) -> int | None:
+        """The served window: as vLLM reported it, else as the recipe asks for it. None on a provider's."""
+        return self.observed_max_model_len or self.max_model_len
 
-        Re-runs the same lifecycle rule the probe loop uses, at the current
-        time, so a Loading deployment that has since outlasted the grace
-        window reads Stalled without waiting for the next probe. cfg carries
-        the thresholds (health_grace_s, health_fail_threshold, the two probe
-        intervals); they are not facts about the deployment, which is why
-        they arrive as an argument.
+    def vllm_signal(self, now: float | None = None) -> str:
+        """vLLM's own word, a tristate: up, down, or unknown (never probed, stale, or not our rental)."""
+        if not self.self_hosted:
+            return SIGNAL_UNKNOWN
+        now = now or time.time()
+        stale = _stale(self.vllm_probed_at, now, self.health_interval_s, self.health_fail_threshold)
+        return _tristate(self.last_probe_ok, stale)
+
+    def litellm_signal(self, now: float | None = None) -> str:
+        """LiteLLM's /health verdict, a tristate: up, down, or unknown (never said, or stale)."""
+        now = now or time.time()
+        stale = _stale(self.litellm_health_at, now, self.litellm_health_interval_s, self.health_fail_threshold)
+        return _tristate(self.litellm_healthy, stale)
+
+    def counted(self, now: float | None = None) -> bool:
+        """Whether the roll-up counts this deployment: Healthy, Unhealthy or Rejected, on a fresh signal.
+
+        The signal that decides "is this replica really up" is vLLM for a
+        rental and LiteLLM for a commercial endpoint. A stale one drops out
+        of the roll-up instead of reading as down.
         """
         now = now or time.time()
-        lifecycle = self.lifecycle(float(cfg.health_grace_s), int(cfg.health_fail_threshold), now)
+        driving = self.vllm_signal(now) if self.self_hosted else self.litellm_signal(now)
+        return self.lifecycle(now) in (HEALTHY, UNHEALTHY, REJECTED) and driving != SIGNAL_UNKNOWN
 
-        misses = int(cfg.health_fail_threshold)
-        vllm_stale = _stale(self.vllm_probed_at, now, cfg.health_interval_s, misses)
-        litellm_stale = _stale(self.litellm_health_at, now, cfg.litellm_health_interval_s, misses)
-        vllm_signal = _tristate(self.last_probe_ok, vllm_stale) if self.self_hosted else SIGNAL_UNKNOWN
-        litellm_signal = _tristate(self.litellm_healthy, litellm_stale)
-
-        # The signal that decides "is this replica really up" is vLLM for a
-        # rental and LiteLLM for a commercial endpoint. A stale one drops out
-        # of the roll-up instead of reading as down.
-        driving_unknown = vllm_signal == SIGNAL_UNKNOWN if self.self_hosted else litellm_signal == SIGNAL_UNKNOWN
-        counted = lifecycle in (HEALTHY, UNHEALTHY, REJECTED) and not driving_unknown
-
-        skew: list[str] = []
+    def badges(self, now: float | None = None) -> tuple[str, ...]:
+        """The skew badges the observations earn now (SKEW_*). ``skew`` is what the last pass stored."""
+        now = now or time.time()
+        lifecycle = self.lifecycle(now)
+        vllm_signal = self.vllm_signal(now)
+        litellm_signal = self.litellm_signal(now)
+        out: list[str] = []
         if not self.in_litellm and lifecycle in (HEALTHY, CONFIGURED):
-            skew.append(SKEW_INTENDED_NOT_IN_LITELLM)
+            out.append(SKEW_INTENDED_NOT_IN_LITELLM)
         if vllm_signal == SIGNAL_UP and litellm_signal == SIGNAL_DOWN:
-            skew.append(SKEW_VLLM_UP_LITELLM_DOWN)
+            out.append(SKEW_VLLM_UP_LITELLM_DOWN)
         if vllm_signal == SIGNAL_DOWN and litellm_signal == SIGNAL_UP:
-            skew.append(SKEW_VLLM_DOWN_LITELLM_UP)
+            out.append(SKEW_VLLM_DOWN_LITELLM_UP)
         if len(self.litellm) > 1:
-            skew.append(SKEW_DUPLICATED)
+            out.append(SKEW_DUPLICATED)
+        return tuple(out)
 
-        return DeploymentStatus(
-            model_name=self.model_name,
-            self_hosted=self.self_hosted,
-            lifecycle=lifecycle,
-            vllm_signal=vllm_signal,
-            litellm_signal=litellm_signal,
-            skew=tuple(skew),
-            context_window=self.observed_max_model_len or self.max_model_len,
-            kv_cache_tokens=self.kv_cache_tokens,
-            counted=counted,
-            reached=self.reached,
-        )
-
-    def lifecycle(self, grace_s: float, fail_threshold: int, now: float) -> str:
-        """Name the state the stored observations describe, read at `now`.
-
-        The two thresholds are the only knobs the rules read; they are not
-        facts about the deployment, which is why they arrive as arguments.
-        A commercial deployment reads none of the three.
-        """
-        if self.self_hosted:
-            return self._self_hosted_lifecycle(grace_s, fail_threshold, now)
-        return self._commercial_lifecycle()
+    def lifecycle(self, now: float | None = None) -> str:
+        """Name the state the stored observations describe, read at `now`. A commercial one reads no clock."""
+        if not self.self_hosted:
+            return self._commercial_lifecycle()
+        return self._self_hosted_lifecycle(now or time.time())
 
     @property
     def loading_start(self) -> float | None:
@@ -752,7 +779,7 @@ class FleetDeployment:
             return None
         return min(starts)
 
-    def _self_hosted_lifecycle(self, grace_s: float, fail_threshold: int, now: float) -> str:
+    def _self_hosted_lifecycle(self, now: float) -> str:
         """Name the vLLM observation.
 
         A passing probe: Healthy, always -- including the first probe after a
@@ -762,11 +789,12 @@ class FleetDeployment:
         fetch and no probe has reached vLLM, see ``loading_start``): Unhealthy
         if it is in LiteLLM and the probe failed (it was serving before a
         restart, now down); Stalled if nothing has answered at all for
-        ``grace_s`` after the first probe attempt (a rental that died, with no
-        deployment left to say so); otherwise Awaiting contact. Loading
-        started but not yet up: Loading while inside ``grace_s`` of the
-        start, Stalled past it. After it has been Healthy, ``fail_threshold``
-        failures: Unhealthy; fewer keep Healthy (hold-over-the-threshold).
+        ``health_grace_s`` after the first probe attempt (a rental that died,
+        with no deployment left to say so); otherwise Awaiting contact.
+        Loading started but not yet up: Loading while inside the grace of
+        the start, Stalled past it. After it has been Healthy,
+        ``health_fail_threshold`` failures: Unhealthy; fewer keep Healthy
+        (hold-over-the-threshold).
 
         The not-reached clock runs from the first attempt, not from unlisted's
         listing count: a new RunPod rental is unlisted within minutes but
@@ -787,14 +815,14 @@ class FleetDeployment:
             if self.in_litellm and probe_ok is False:
                 return UNHEALTHY
             not_reached = probe_ok is False and self.reached is False
-            if not_reached and self.first_probed_at is not None and (now - self.first_probed_at) >= grace_s:
+            if not_reached and self.first_probed_at is not None and (now - self.first_probed_at) >= self.health_grace_s:
                 return STALLED
             return AWAITING
         if self.last_ok is not None:
-            return UNHEALTHY if self.fails >= fail_threshold else HEALTHY
+            return UNHEALTHY if self.fails >= self.health_fail_threshold else HEALTHY
         if probe_ok is None:
             return LOADING
-        return LOADING if (now - start) < grace_s else STALLED
+        return LOADING if (now - start) < self.health_grace_s else STALLED
 
     def _commercial_lifecycle(self) -> str:
         if self.litellm_healthy is True:
@@ -971,9 +999,10 @@ class Fleet:
         again. Requires validate_fleet() already ran on cfg."""
         by_name = {model.model_name: model for model in models}
         local = not gpu_host_api_key(cfg, "vast")
+        knobs = _thresholds(cfg)
         deployments: list[FleetDeployment] = []
         for intended in intended_deployments(cfg, models):
-            dep = FleetDeployment(intended)
+            dep = FleetDeployment(intended, **knobs)
             if intended.self_hosted and intended.public_port is not None:
                 # Deprecated: the listing supplies the public port now.
                 # The value seeds it (the deployment took it from the intent)
@@ -1062,13 +1091,12 @@ class Fleet:
             dep.litellm_health = report.verdict(base, dep.provider and dep.litellm_model)
 
     def refresh_skew(self, now: float | None = None) -> None:
-        """Replace each deployment's stored badges with the ones model_status computes now; a new one is logged."""
+        """Replace each deployment's stored badges with the ones it earns now; a new one is logged."""
         stamp = now or time.time()
-        cfg = self.cfg.fleet
         for dep in self.deployments:
-            view = dep.status(cfg, stamp)
-            fresh = [badge for badge in view.skew if badge not in dep.skew]
-            dep.skew = list(view.skew)
+            badges = dep.badges(stamp)
+            fresh = [badge for badge in badges if badge not in dep.skew]
+            dep.skew = list(badges)
             for badge in fresh:
                 _LOGGER.warning("skew: %s %s", dep.label, SKEW_PHRASE[badge])
 
@@ -1091,7 +1119,7 @@ class Fleet:
                 self._add_server(intended)
 
     def _add_server(self, intended: IntendedDeployment) -> FleetDeployment:
-        dep = FleetDeployment(intended)
+        dep = FleetDeployment(intended, **_thresholds(self.cfg))
         self.deployments.append(dep)
         return dep
 
@@ -1166,10 +1194,9 @@ class Fleet:
         poisons its privacy to MIXED: requests go somewhere nothing intends.
         """
         stamp = now or time.time()
-        cfg = self.cfg.fleet
-        views = [dep.status(cfg, stamp) for dep in self.deployments]
+        deployments = [dep for dep in self.deployments if dep.model_name == model_name]
         orphaned = any(o.deployment.model_name == model_name and o.passes >= ORPHAN_PASSES for o in self.orphans)
-        return model_status(model_name, views, orphaned=orphaned)
+        return model_status(model_name, deployments, orphaned=orphaned, now=stamp)
 
     def cost_basis(self, model_name: str) -> str | None:
         """How to read a cost recorded against this model name.
@@ -1194,8 +1221,6 @@ class Fleet:
         now: float | None = None,
     ) -> None:
         timeout = float(self.cfg.fleet.health_timeout_s)
-        grace = float(self.cfg.fleet.health_grace_s)
-        threshold = int(self.cfg.fleet.health_fail_threshold)
         stamp = now or time.time()
         own = client is None
         if own:
@@ -1211,7 +1236,7 @@ class Fleet:
                     # the attempt that reached nothing (VllmProbe.no_address).
                     if srv.unlisted:
                         nothing = VllmProbe.no_address(stamp)
-                        srv.record_probe(nothing, grace_s=grace, fail_threshold=threshold)
+                        srv.record_probe(nothing)
                         continue
                     _LOGGER.warning(
                         "fleet: no health url for %s@%s listen %s",
@@ -1229,7 +1254,7 @@ class Fleet:
                 # address is caught. The KV cache size comes from the sampler.
                 ask = srv.state != HEALTHY or srv.observed_max_model_len is None or srv.key_rejected or srv.unlisted
                 found = await probe(client, root, srv.api_key, ask_models=bool(ask), now=stamp)
-                srv.record_probe(found, grace_s=grace, fail_threshold=threshold)
+                srv.record_probe(found)
         finally:
             if own:
                 await client.aclose()

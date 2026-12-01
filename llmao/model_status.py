@@ -17,12 +17,12 @@
 
 """The deployment states, the badges, and the model roll-up.
 
-The names (lifecycle states, signals, skew badges), the per-deployment
-status record the rules produce (``DeploymentStatus``), and the roll-up of
-one model's deployments (``model_status``). The rules themselves (the
+The names (lifecycle states, signals, skew badges) and the roll-up of one
+model's deployments (``model_status``). The rules themselves (the
 lifecycle, staleness, the badges) are methods of ``FleetDeployment`` in
-``llmao/fleet.py``, which imports this module and reads its own fields.
-This module does not probe, and it does not read Fleet objects.
+``llmao/fleet.py``, which imports this module and reads its own fields;
+the roll-up calls those reads on the deployments it is handed. This
+module does not probe, and it does not read Fleet objects.
 
 The lifecycle splits into two kinds of thing:
 
@@ -46,7 +46,9 @@ signal is stale. Stale is Unknown, not Down.
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
+from typing import Any
 
 # Lifecycle. One per deployment.
 AWAITING = "awaiting"
@@ -108,25 +110,6 @@ SKEW_PHRASE = {
 
 
 @dataclass(frozen=True)
-class DeploymentStatus:
-    """What FleetDeployment.status says of one deployment at one moment: the lifecycle, the two signals,
-    the badges, and what the roll-up needs of it."""
-
-    model_name: str
-    self_hosted: bool
-    lifecycle: str
-    vllm_signal: str
-    litellm_signal: str
-    skew: tuple[str, ...]
-    context_window: int | None
-    kv_cache_tokens: int | None
-    counted: bool
-    # vLLM answered the last probe (e.g. a 503 while loading) as opposed to no
-    # connection. Display-only loading detail; None until the first probe.
-    reached: bool | None = None
-
-
-@dataclass(frozen=True)
 class ModelStatus:
     model_name: str
     rollup: str
@@ -135,22 +118,23 @@ class ModelStatus:
     concurrency: int | None
 
 
-def _privacy(rows: list[DeploymentStatus], *, orphaned: bool) -> str:
+def _privacy(deployments: list[Any], *, orphaned: bool) -> str:
     """Where requests for this model can be handled.
 
-    Every configured row counts, including one that is down and therefore not
-    in the roll-up. An orphan serving the name poisons it: LiteLLM sends
-    requests somewhere nothing intends, so the model is MIXED until an admin
-    stops tracking the orphan or approves its host, whichever it is.
+    Every configured deployment counts, including one that is down and
+    therefore not in the roll-up. An orphan serving the name poisons it:
+    LiteLLM sends requests somewhere nothing intends, so the model is MIXED
+    until an admin removes the orphan from LiteLLM or approves its host,
+    whichever it is.
     """
     if orphaned:
         return MIXED
-    if not rows:
+    if not deployments:
         # A provider's model always has its deployment. One with none is
         # waiting for a rental of ours.
         return PRIVATE
-    hosted = any(v.self_hosted for v in rows)
-    external = any(not v.self_hosted for v in rows)
+    hosted = any(d.self_hosted for d in deployments)
+    external = any(not d.self_hosted for d in deployments)
     if hosted and external:
         return MIXED
     if hosted:
@@ -160,35 +144,37 @@ def _privacy(rows: list[DeploymentStatus], *, orphaned: bool) -> str:
 
 def model_status(
     model_name: str,
-    views: list[DeploymentStatus],
+    deployments: list[Any],
     *,
     orphaned: bool = False,
+    now: float | None = None,
 ) -> ModelStatus:
-    """Roll up one model. ``views`` may include other models; they are ignored.
+    """Roll up one model from its deployments (FleetDeployment), read at `now`.
 
+    ``deployments`` are the ones of this name; the caller picked them.
     ``orphaned``: LiteLLM has a deployment of this name that nothing intends
     (Fleet.orphans), which poisons the privacy.
     """
-    rows = [v for v in views if v.model_name == model_name]
-    counted = [v for v in rows if v.counted]
-    healthy = [v for v in counted if v.lifecycle == HEALTHY]
+    now = now or time.time()
+    counted = [d for d in deployments if d.counted(now)]
+    healthy = [d for d in counted if d.lifecycle(now) == HEALTHY]
     if not counted or not healthy:
         rollup = UNAVAILABLE
-    elif any(v.lifecycle in (UNHEALTHY, REJECTED) for v in counted):
+    elif any(d.lifecycle(now) in (UNHEALTHY, REJECTED) for d in counted):
         rollup = DEGRADED
     else:
         rollup = AVAILABLE
 
-    privacy = _privacy(rows, orphaned=orphaned)
+    privacy = _privacy(deployments, orphaned=orphaned)
 
-    contexts = [v.context_window for v in healthy if v.context_window is not None]
+    contexts = [d.context_window for d in healthy if d.context_window is not None]
     context = min(contexts) if contexts else None
 
     slots = []
-    for v in healthy:
-        if not v.self_hosted or v.kv_cache_tokens is None or not v.context_window:
+    for d in healthy:
+        if not d.self_hosted or d.kv_cache_tokens is None or not d.context_window:
             continue
-        slots.append(v.kv_cache_tokens // v.context_window)
+        slots.append(d.kv_cache_tokens // d.context_window)
     concurrency = sum(slots) if slots else None
 
     return ModelStatus(

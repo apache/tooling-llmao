@@ -52,7 +52,7 @@ from llmao.reconcile import deployment_key
 from llmao.rental import ProviderRentals, Rental
 from llmao.vllm_client import VllmProbe
 from tests.test_fleet import EXAMPLE
-from tests.test_fleet_health import _health, _intent, _record, _registered
+from tests.test_fleet_health import _deployment, _health, _intent, _record, _registered
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -68,7 +68,7 @@ def _app():
 
 
 def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> FleetDeployment:
-    srv = FleetDeployment(
+    srv = _deployment(
         _intent(
             model_name=name,
             name=name,
@@ -84,11 +84,11 @@ def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: boo
     srv.config_served_at = time.time() - 100
     # One success is Healthy. Three failures after that success is Unhealthy.
     if ok:
-        _record(srv, True, now=time.time(), grace_s=1800, fail_threshold=3)
+        _record(srv, True, now=time.time())
     else:
-        _record(srv, True, now=time.time() - 1, grace_s=1800, fail_threshold=3)
+        _record(srv, True, now=time.time() - 1)
         for _ in range(3):
-            _record(srv, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
+            _record(srv, False, now=time.time(), err="refused")
     return srv
 
 
@@ -166,7 +166,7 @@ def test_unavailable_self_hosted_has_no_concurrency():
 
 def test_commercial_is_external_and_has_no_concurrency():
     pages = _app()
-    dep = FleetDeployment(provider_intent("example", "claude", "anthropic/claude", "https://api.example"))
+    dep = _deployment(provider_intent("example", "claude", "anthropic/claude", "https://api.example"))
     _registered(dep)
     _health(dep, True)
     cfg = Box(
@@ -237,7 +237,7 @@ def test_admin_rows_carry_their_models_deployments_and_summary():
     healthy = _server("gemma")
     down = _server("gemma", host="203.0.113.102", port=8002, ok=False)
     # A fresh rental that has fetched config but not been probed: Loading.
-    loading = FleetDeployment(
+    loading = _deployment(
         _intent(
             model_name="qwen",
             name="qwen",
@@ -271,15 +271,15 @@ def test_awaiting_row_shows_the_last_probe():
     pages = _app()
 
     def fresh(host: str, port: int) -> FleetDeployment:
-        return FleetDeployment(
+        return _deployment(
             _intent(model_name="qwen", name="qwen", host=host, listen_port=port, hf_model="org/model", public_port=port)
         )
 
     refused = fresh("203.0.113.104", 8001)
-    _record(refused, False, now=time.time() - 14, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(refused, False, now=time.time() - 14, err="no connection", reached=False)
     # A 503 reaches vLLM, so that probe is the loading start: the row is Loading, not Awaiting.
     loading = fresh("203.0.113.105", 8001)
-    _record(loading, False, now=time.time() - 14, grace_s=1800, fail_threshold=3, err="HTTP 503", reached=True)
+    _record(loading, False, now=time.time() - 14, err="HTTP 503", reached=True)
     quiet = fresh("203.0.113.106", 8001)
     fleet = _fleet(refused, loading, quiet)
     rows = {r.listen: r for r in pages.deployment_rows(fleet, admin=True)}
@@ -493,7 +493,7 @@ def test_remove_refusal_gate():
     assert remove_refusal(absent.deployments[0]) == "not in LiteLLM"
 
     # a commercial row is never manually removed.
-    commercial = _fleet(FleetDeployment(provider_intent("example", "gemma", "example/gemma", "https://api.example")))
+    commercial = _fleet(_deployment(provider_intent("example", "gemma", "example/gemma", "https://api.example")))
     assert remove_refusal(commercial.deployments[0]) == "not a self-hosted deployment"
 
 
@@ -654,7 +654,7 @@ def test_diagnostics_say_a_failed_litellm_check_plainly():
 
 def test_awaiting_row_has_no_diagnostics_line():
     pages = _app()
-    quiet = FleetDeployment(
+    quiet = _deployment(
         _intent(
             model_name="qwen",
             name="qwen",
@@ -701,7 +701,7 @@ def test_mixed_card_and_unavailable_card():
     pages = _app()
     rental = _server("gemma")
     fleet = _fleet(rental)
-    commercial = FleetDeployment(provider_intent("example", "gemma", "example/gemma", "https://api.example"))
+    commercial = _deployment(provider_intent("example", "gemma", "example/gemma", "https://api.example"))
     fleet.deployments.append(commercial)
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma"), _catalog("missing")])
     out = _render(rows)
@@ -923,7 +923,7 @@ def test_an_unlisted_host_never_reached_gets_the_sentence_once_the_grace_is_out(
     dep.litellm = ()  # the deployment is already gone
     reason = "No Vast or RunPod instance has this address; the rental may have ended."
 
-    _record(srv, False, now=time.time() - 60, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
+    _record(srv, False, now=time.time() - 60, err="no connection", reached=False)
     (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert "awaiting" in item.rest
     assert item.detail == reason
@@ -939,7 +939,7 @@ def test_a_rental_that_rejects_our_key_is_work_needed_with_the_fix_named():
 
     pages = _app()
     srv = _server("gemma", host="203.0.113.109", ok=True)
-    _record(srv, True, now=time.time(), grace_s=1800, fail_threshold=3, key_rejected=True)
+    _record(srv, True, now=time.time(), key_rejected=True)
     assert srv.state == REJECTED
     fleet = _fleet(srv)
     dep = fleet.deployments[0]
@@ -957,7 +957,7 @@ def test_a_rental_that_rejects_our_key_is_work_needed_with_the_fix_named():
     # Unlisted as well, for long enough: Foreign, and the sentence.
     srv.unlisted = True
     for n in (1, 2, 3):
-        _record(srv, True, now=time.time() + n, grace_s=1800, fail_threshold=3, key_rejected=True)
+        _record(srv, True, now=time.time() + n, key_rejected=True)
     assert srv.state == FOREIGN
     (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.109:8001"]
     assert item.kind == "unlisted"
