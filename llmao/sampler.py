@@ -85,18 +85,17 @@ class MetricsSampler:
         self._down: set[str] = set()
 
     def targets(self) -> list[tuple[Any, str, str, str]]:
-        """(VllmServer, server, model_name, root URL) for each self-hosted server with an address.
+        """(FleetDeployment, server, model_name, root URL) for each self-hosted server with an address.
 
         A server is host:listen port, as everywhere else in llmao. The root
         is its public address, the one LiteLLM uses.
         """
         out = []
         for dep in self._fleet.deployments:
-            srv = dep.vllm
-            if not dep.self_hosted or srv is None or not dep.api_base:
+            if not dep.self_hosted or not dep.api_base:
                 continue
             root = dep.api_base.rstrip("/").removesuffix("/v1")
-            out.append((srv, f"{srv.host}:{srv.listen_port}", dep.model_name, root))
+            out.append((dep, f"{dep.host}:{dep.listen_port}", dep.model_name, root))
         return out
 
     async def _read(self, client: httpx.AsyncClient, server: str, root: str, api_key: str) -> Sample | None:

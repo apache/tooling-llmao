@@ -575,10 +575,9 @@ def _dep_where(dep, stale: list | None = None) -> Box:
     listed and we have not heard, and the line says that instead. A model
     provider's deployment needs no line: "grok-4 at xAI" is the whole of it.
     """
-    srv = dep.vllm
-    if srv is None:
+    if not dep.self_hosted:
         return Box(label="", url="", unknown=ezt.boolean(False))
-    rental = srv.rental
+    rental = dep.rental
     if rental is None:
         if stale:
             aged = ", ".join(f"{s.provider} last read {s.ago}" for s in stale)
@@ -620,9 +619,9 @@ def _needs_attention(lifecycle: str, skew, *, unlisted: bool = False) -> bool:
 
 def _match_deployments(fleet, name: str, host: str, port: str = "") -> list:
     """Self-hosted deployments named ``name`` on ``host``; ``port`` narrows to one listen port."""
-    matches = [d for d in fleet.deployments if d.name == name and d.vllm is not None and d.vllm.host == host]
+    matches = [d for d in fleet.deployments if d.name == name and d.self_hosted and d.host == host]
     if port:
-        matches = [d for d in matches if str(d.vllm.listen_port) == port]
+        matches = [d for d in matches if str(d.listen_port) == port]
     return matches
 
 
@@ -667,31 +666,30 @@ def _replica_summary(model_name: str, fleet) -> str:
 
 def _deployment_reason(dep) -> str:
     """Plain reason for one deployment. The probe result wins over 'never asked'."""
-    srv = dep.vllm
-    if srv is None:
+    if not dep.self_hosted:
         return ""
-    if srv.unlisted:
+    if dep.unlisted:
         # Said first: whatever else is true, this is why. While the rental still
         # answers, the listing is what is in doubt, not the rental.
-        if srv.state == HEALTHY:
+        if dep.state == HEALTHY:
             return "No Vast or RunPod instance has this address, but it is serving; the listing may be behind."
-        if srv.state == FOREIGN:
+        if dep.state == FOREIGN:
             return (
                 "No Vast or RunPod instance has this address, and the vLLM there rejects our key; "
                 "it may be someone else's now."
             )
         return "No Vast or RunPod instance has this address; the rental may have ended."
-    if srv.state == REJECTED:
+    if dep.state == REJECTED:
         return "vLLM is up but rejects our key, so it was dropped from LiteLLM. Check the api key on the rental."
-    if srv.state == AWAITING:
-        if srv.probe_display:
-            return srv.probe_display
+    if dep.state == AWAITING:
+        if dep.probe_display:
+            return dep.probe_display
         return "has not requested its config"
-    if srv.state == LOADING and srv.reached is not None:
-        if srv.reached:
+    if dep.state == LOADING and dep.reached is not None:
+        if dep.reached:
             return "vLLM up, model loading"
         return "vLLM not listening yet"
-    if srv.state == HEALTHY and not dep.in_litellm:
+    if dep.state == HEALTHY and not dep.in_litellm:
         # The yellow badge: serving, but LiteLLM sends it nothing.
         if dep.litellm_error:
             failed = f"Adding it failed {dep.litellm_error_display} ago: {dep.litellm_error}"
@@ -736,9 +734,9 @@ def admin_actions(fleet, dep=None, *, host: str = "", approve: bool = False) -> 
         )
     if dep is None:
         return actions
-    target = dep.vllm.host if dep.vllm is not None else host
+    target = dep.host if dep.self_hosted else host
     ident = dep.label
-    port = str(dep.vllm.listen_port) if dep.vllm is not None else ""
+    port = str(dep.listen_port) if dep.self_hosted else ""
     if dep.self_hosted and not dep.in_litellm:
         reason = add_refusal(dep) or ""
         actions.append(
@@ -771,7 +769,7 @@ def admin_actions(fleet, dep=None, *, host: str = "", approve: bool = False) -> 
                 reason=reason,
             )
         )
-    if dep.vllm is not None and dep.vllm.unlisted:
+    if dep.unlisted:
         # The rental is gone: there is nothing to reboot, add or remove from LiteLLM.
         # sync_selfhost drops its LiteLLM deployment by itself; the one thing
         # left is taking it out of fleet.hosts, which is config.
@@ -801,10 +799,10 @@ def attention_items(fleet) -> list:
     for dep in fleet.deployments:
         view = dep.status(cfg)
         phrases = [SKEW_PHRASE.get(n, n) for n in dep.skew]
-        unlisted = dep.vllm is not None and dep.vllm.unlisted
+        unlisted = dep.unlisted
         if not _needs_attention(view.lifecycle, dep.skew, unlisted=unlisted):
             continue
-        host = dep.vllm.host if dep.vllm is not None else ""
+        host = dep.host or ""
         ident = dep.label
         rest = view.lifecycle.replace("_", " ")
         reason = _deployment_reason(dep)
@@ -1009,34 +1007,33 @@ def deployment_rows(fleet, *, admin: bool) -> list:
     # The listings not read lately: a host they lack may be listed after all.
     stale = [listing for listing in fleet.listings() if listing.stale] if admin else []
     for dep in fleet.deployments:
-        srv = dep.vllm
-        if srv is not None:
-            last_ok = srv.last_ok_display
-            no_deployment = srv.state == HEALTHY and not dep.in_litellm
-            serving = srv.state == HEALTHY and dep.in_litellm
-            loading = srv.state == LOADING
-            unhealthy = srv.state in (UNHEALTHY, STALLED, REJECTED, FOREIGN)
-            awaiting = srv.state == AWAITING
+        if dep.self_hosted:
+            last_ok = dep.last_ok_display
+            no_deployment = dep.state == HEALTHY and not dep.in_litellm
+            serving = dep.state == HEALTHY and dep.in_litellm
+            loading = dep.state == LOADING
+            unhealthy = dep.state in (UNHEALTHY, STALLED, REJECTED, FOREIGN)
+            awaiting = dep.state == AWAITING
             pending = False
-            state = srv.state
+            state = dep.state
             # Awaiting contact: the rental has not fetched its config yet, so
             # there is nothing to load. Loading has a detail: vLLM is either
             # up with a 503 while the model loads, or not listening at all.
             detail = _deployment_reason(dep)
-            listen = f"{srv.host}:{srv.listen_port}" if admin else ""
+            listen = f"{dep.host}:{dep.listen_port}" if admin else ""
             public = (
-                f"{srv.address}:{srv.public_port}" if admin and srv.public_port is not None else ("—" if admin else "")
+                f"{dep.address}:{dep.public_port}" if admin and dep.public_port is not None else ("—" if admin else "")
             )
-            host = srv.host if admin else ""
-            config_ago = fleet.config_fetch_display(srv.host) if admin else ""
+            host = dep.host if admin else ""
+            config_ago = fleet.config_fetch_display(dep.host) if admin else ""
             # Measured KV cache against the served context window. A
             # max_model_len above the cache makes vLLM hang on a request that
             # needs the space rather than refuse at startup, so it reads as a
             # slow model rather than a misconfiguration.
-            kv_cache = f"{srv.kv_cache_tokens:,}" if srv.kv_cache_tokens is not None else "—"
-            served_len = srv.observed_max_model_len or srv.max_model_len
+            kv_cache = f"{dep.kv_cache_tokens:,}" if dep.kv_cache_tokens is not None else "—"
+            served_len = dep.observed_max_model_len or dep.max_model_len
             context = f"{served_len:,}" if served_len else "—"
-            oversized = srv.oversized
+            oversized = dep.oversized
         else:
             last_ok = dep.litellm_health_display
             no_deployment = not dep.in_litellm
@@ -1078,29 +1075,29 @@ def deployment_rows(fleet, *, admin: bool) -> list:
 
             # Each fact names its subject, then says one thing about it.
             vllm_fact = ""
-            if srv is not None:
+            if dep.self_hosted:
                 vllm_fact = f"last healthy {ago(last_ok)}" if ago(last_ok) else "never healthy"
                 # The build first, as read from /version on the edge into
                 # Healthy; or why it was not read, since a vLLM that keeps
                 # its version to itself is still serving and the admin
                 # should know which it is.
-                if srv.observed_version:
-                    vllm_fact = f"{srv.observed_version}, {vllm_fact}"
-                elif srv.version_error:
-                    vllm_fact = f"version not read ({srv.version_error}), {vllm_fact}"
+                if dep.observed_version:
+                    vllm_fact = f"{dep.observed_version}, {vllm_fact}"
+                elif dep.version_error:
+                    vllm_fact = f"version not read ({dep.version_error}), {vllm_fact}"
             litellm_fact = ""
             if litellm_health != "—":
                 verdict = "check passed" if dep.litellm_healthy else "check failed"
                 litellm_fact = f"{verdict} {ago(litellm_health_ago)}".strip()
             # The machine as its provider lists it, for sizing the next one.
-            machine = srv.rental.hardware if srv is not None and srv.rental is not None else ""
+            machine = (dep.rental and dep.rental.hardware) or ""
             fields = [
                 # The public address only when Vast maps it to another port.
-                ("Public", public if srv is not None and public != listen else "", False),
+                ("Public", public if dep.self_hosted and public != listen else "", False),
                 ("Machine", machine, False),
                 ("Context", context, False),
                 ("KV cache", kv_cache, False),
-                ("vLLM", vllm_fact, srv is not None and state == UNHEALTHY),
+                ("vLLM", vllm_fact, dep.self_hosted and state == UNHEALTHY),
                 ("LiteLLM", litellm_fact, dep.litellm_healthy is False),
                 ("Config", f"served {ago(config_ago)}" if ago(config_ago) else "", False),
             ]
@@ -1138,7 +1135,7 @@ def deployment_rows(fleet, *, admin: bool) -> list:
                 show_remove=ezt.boolean(admin and dep.self_hosted and dep.in_litellm),
                 remove_enabled=ezt.boolean(admin and remove_refusal(dep) is None),
                 # Why an approved host's rows are here: not fleet.hosts, a vouch.
-                flag=(admin and srv is not None and fleet.approval_display(srv.host)) or "",
+                flag=(admin and dep.self_hosted and fleet.approval_display(dep.host)) or "",
                 actions=actions,
                 primary=primary,
                 menu=menu,
@@ -1146,10 +1143,8 @@ def deployment_rows(fleet, *, admin: bool) -> list:
                 where=_dep_where(dep, stale) if admin else Box(label="", url="", unknown=ezt.boolean(False)),
                 anchor=_dep_anchor(dep) if admin else "",
                 external=ezt.boolean(not dep.self_hosted),
-                attention=ezt.boolean(
-                    admin and _needs_attention(lifecycle, dep.skew, unlisted=srv is not None and srv.unlisted)
-                ),
-                badge_class=_badge_class(state, routed=dep.in_litellm or srv is None),
+                attention=ezt.boolean(admin and _needs_attention(lifecycle, dep.skew, unlisted=dep.unlisted)),
+                badge_class=_badge_class(state, routed=dep.in_litellm or not dep.self_hosted),
                 diags=diags,
                 skew_pills=skew_pills,
             )

@@ -23,10 +23,11 @@ host (legacy and local rentals by their IP), and placed on its Rental by
 address (docs/rental-lifecycle.md).
 
 Terminology: **models.yaml** is admin definitions. A **model** is one row
-(`model_name`). A **VllmServer** is one vLLM process. A **FleetDeployment**
-is one intended LiteLLM backend (self-host public api_base or commercial
-static api_base). The LiteLLM **Router** is the whole proxy. Rental JSON
-`servers[].model` is still the HF weights id.
+(`model_name`). A **FleetDeployment** is one intended LiteLLM backend: one
+vLLM process on one of our rentals (its public api_base, once a listing
+places it) or a provider line (its static api_base). The self-hosted ones
+are the fleet's **servers**. The LiteLLM **Router** is the whole proxy.
+Rental JSON `servers[].model` is still the HF weights id.
 """
 
 from __future__ import annotations
@@ -156,7 +157,7 @@ HOOK_RETRY_S = 600.0
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-def _set_public_port(srv: VllmServer, by_listen: Any, source: str) -> None:
+def _set_public_port(srv: FleetDeployment, by_listen: Any, source: str) -> None:
     """Set srv.public_port from a listen port → public port map; said when it changes.
 
     ``by_listen`` is keyed by the listen port as a string, which is how both
@@ -276,19 +277,42 @@ def _validate_servers_hook(hook: Any) -> None:
         raise ValueError("config.yaml: fleet.servers_hook.settings must be a mapping")
 
 
-class VllmServer:
-    """One vLLM process we observe, built from its IntendedDeployment (live health)."""
+# What a deployment's cost figure means, when it is not simply money owed.
+COST_BASIS_CAPACITY = "derived_capacity"
+
+# The LiteLLM access group every deployment on our own rentals is put in. A
+# LiteLLM team can be limited to a group in place of a list of models, and
+# the group then follows the fleet: a rental added or removed changes what the
+# group contains, and nothing that names the group has to be told.
+ACCESS_GROUP_SELF_HOSTED = "llmao:self-hosted"
+
+
+class FleetDeployment:
+    """One intended LiteLLM deployment, and what has been observed of it.
+
+    Self-hosted: one vLLM process on one of our rentals, built from its
+    IntendedDeployment: the recipe it runs, the name and address it is dialed
+    at (the public port may be unset until a listing places it), the probe
+    history and the state named from it. Provider: one line of config.yaml
+    providers, with the provider's own model string. What LiteLLM has and
+    thinks of it (the two LiteLLM sources) is read onto it as well; the facts
+    are derived from those reads.
+    """
 
     def __init__(
         self,
         *,
         model_name: str,
         name: str,
-        host: str,
-        listen_port: int,
-        hf_model: str,
-        api_key: str,
-        args: list[str],
+        self_hosted: bool,
+        api_base: str | None = None,
+        provider: str | None = None,
+        litellm_model: str | None = None,
+        host: str | None = None,
+        listen_port: int | None = None,
+        hf_model: str | None = None,
+        api_key: str | None = None,
+        args: list[str] | None = None,
         gpu_memory_utilization: float | None = None,
         max_model_len: int | None = None,
         vram_gb: float | None = None,
@@ -299,6 +323,14 @@ class VllmServer:
     ):
         self.model_name = model_name
         self.name = name
+        self.self_hosted = self_hosted
+        # A provider deployment's base, account (config.yaml providers.<name>)
+        # and the provider's model, as LiteLLM names it. None on our rentals,
+        # whose base is derived from where the server is dialed (api_base).
+        self._api_base = api_base
+        self.provider = provider
+        self.litellm_model = litellm_model
+        # --- One of our rentals: the vLLM process, from its intent. None on a provider's. ---
         # What vLLM answers to (--served-model-name), and so what LiteLLM must
         # ask for. Not `name`, which only labels this server.
         self.served_name = served_name or model_name
@@ -315,8 +347,8 @@ class VllmServer:
         # literal is its own address; any other name has none until the
         # provider's listing places the server on a Rental with an address
         # (apply_rentals). Never the name: a pod id is not dialable.
-        self.address: str | None = host if _is_ip_literal(host) else None
-        self.listen_port = int(listen_port)
+        self.address: str | None = host if host and _is_ip_literal(host) else None
+        self.listen_port = listen_port and int(listen_port)
         # The port this server is dialed on: from the listing of the
         # provider that places it (Vast's HostPort, RunPod's live port map),
         # applied on every lifecycle pass. None until a listing names the
@@ -325,7 +357,7 @@ class VllmServer:
         self.public_port = int(public_port) if public_port is not None else None
         self.hf_model = hf_model
         self.api_key = api_key
-        self.args = args
+        self.args = args or []
         self.gpu_memory_utilization = gpu_memory_utilization
         self.max_model_len = max_model_len
         # Declared requirements, served to the rental so it can refuse before
@@ -388,14 +420,37 @@ class VllmServer:
         # refused. Rejected and Foreign.
         self.key_rejected: bool | None = None
         self.rejected_passes = 0
+        # --- LiteLLM's two sources, read onto every deployment. ---
+        # What the last read of the LiteLLM deployments had under this one's
+        # key, written by Fleet.update_litellm_deployments. One row is the
+        # deployment; more than one is duplicates (model_status.SKEW_DUPLICATED).
+        self.litellm: tuple[LiteLLMDeployment, ...] = ()
+        # LiteLLM's own /health verdict on it, from the last read that said
+        # anything (Fleet.update_litellm_health). None until one does.
+        self.litellm_health: LiteLLMHealth | None = None
+        self.skew: list[str] = []
+        # The last registration (or removal) call to LiteLLM that failed, and
+        # when; cleared by the next one that succeeds.
+        self.litellm_error = ""
+        self.litellm_error_at: float | None = None
 
     @classmethod
-    def from_intended(cls, intended: IntendedDeployment) -> VllmServer:
-        """The observed record for one intended vLLM process; its public port comes later, from a listing."""
+    def from_intended(cls, intended: IntendedDeployment) -> FleetDeployment:
+        """The deployment one intent calls for. One of ours has no public port yet: a listing supplies it."""
+        if not intended.self_hosted:
+            return cls(
+                model_name=intended.model_name,
+                name=intended.name,
+                self_hosted=False,
+                api_base=intended.api_base,
+                provider=intended.provider,
+                litellm_model=intended.litellm_model,
+            )
         recipe = intended.recipe
         return cls(
             model_name=intended.model_name,
             name=intended.name,
+            self_hosted=True,
             host=intended.host,
             listen_port=intended.listen_port,
             hf_model=recipe.hf_model,
@@ -451,21 +506,28 @@ class VllmServer:
 
     @property
     def key(self) -> DeploymentKey:
-        """This server's identity everywhere: its listen URL and model name. Never the public port."""
-        return deployment_key(self.model_name, host=self.host, listen_port=self.listen_port)
+        """The deployment's identity everywhere: the server's listen URL (never the public port), or the
+        provider's base, plus our model name."""
+        if self.self_hosted:
+            return deployment_key(self.model_name, host=self.host, listen_port=self.listen_port)
+        return deployment_key(self.model_name, api_base=self._api_base)
 
     @property
     def label(self) -> str:
-        """How a page or a log line names this server: the model, then where it runs.
+        """How a page or a log line names the deployment: the model, then where.
 
-        "qwen3-8b on Vast 53865410:8001". The rental's provider and id
-        (Rental.ident) are the stable part: an address changes when the
+        Our own: "qwen3-8b on Vast 53865410:8001". The rental's provider and
+        id (Rental.ident) are the stable part: an address changes when the
         provider moves the machine, and is gone once the rental ends.
         Before a provider's report places the server, the host it was
         configured under stands in, which for a named rental is already the
-        provider's id and for a legacy rental is its address. The key stays
-        the identity for joining records; this is what people read.
+        provider's id and for a legacy rental is its address. A provider's:
+        "grok-4 at xAI". The key stays the identity for joining records;
+        this is what people read, one spelling for Work needed, the
+        Deployments rows, the flashes, the action log and the log lines.
         """
+        if not self.self_hosted:
+            return f"{self.model_name} at {self.provider}"
         where = self.rental.ident if self.rental is not None else self.host
         return f"{self.model_name} on {where}:{self.listen_port}"
 
@@ -483,9 +545,11 @@ class VllmServer:
 
     @property
     def api_base(self) -> str | None:
-        if self.root_url is None:
-            return None
-        return f"{self.root_url}/v1"
+        """Where LiteLLM dials it: the server's root plus /v1 (None until placed), or the provider's base."""
+        if not self.self_hosted:
+            return self._api_base
+        root = self.root_url
+        return root and f"{root}/v1"
 
     @property
     def rental_usd_per_hour(self) -> float | None:
@@ -586,105 +650,6 @@ class VllmServer:
         elif self.state == FOREIGN and was != FOREIGN:
             _LOGGER.warning("fleet server %s foreign: unlisted and rejects our key", self.label)
 
-
-# What a deployment's cost figure means, when it is not simply money owed.
-COST_BASIS_CAPACITY = "derived_capacity"
-
-# The LiteLLM access group every deployment on our own rentals is put in. A
-# LiteLLM team can be limited to a group in place of a list of models, and
-# the group then follows the fleet: a rental added or removed changes what the
-# group contains, and nothing that names the group has to be told.
-ACCESS_GROUP_SELF_HOSTED = "llmao:self-hosted"
-
-
-class FleetDeployment:
-    """One intended LiteLLM deployment (definitions + api_base).
-
-    Self-hosted: wraps a VllmServer (public port may be unset). Provider: one
-    line of config.yaml providers, with the provider's own model string.
-    What LiteLLM has and thinks of it (the two LiteLLM sources) is read onto
-    it here, not onto VllmServer; the facts are derived from those reads.
-    """
-
-    def __init__(
-        self,
-        *,
-        model_name: str,
-        name: str,
-        self_hosted: bool,
-        api_base: str | None = None,
-        vllm: VllmServer | None = None,
-        provider: str | None = None,
-        litellm_model: str | None = None,
-    ):
-        self.model_name = model_name
-        self.name = name
-        self.self_hosted = self_hosted
-        self._api_base = api_base
-        self.vllm = vllm
-        # A provider deployment's account (config.yaml providers.<name>) and
-        # the provider's model, as LiteLLM names it. None on our rentals.
-        self.provider = provider
-        self.litellm_model = litellm_model
-        # What the last read of the LiteLLM deployments had under this one's
-        # key, written by Fleet.update_litellm_deployments. One row is the
-        # deployment; more than one is duplicates (model_status.SKEW_DUPLICATED).
-        self.litellm: tuple[LiteLLMDeployment, ...] = ()
-        # LiteLLM's own /health verdict on it, from the last read that said
-        # anything (Fleet.update_litellm_health). None until one does.
-        self.litellm_health: LiteLLMHealth | None = None
-        self.skew: list[str] = []
-        # The last registration (or removal) call to LiteLLM that failed, and
-        # when; cleared by the next one that succeeds.
-        self.litellm_error = ""
-        self.litellm_error_at: float | None = None
-
-    @classmethod
-    def from_vllm(cls, srv: VllmServer) -> FleetDeployment:
-        return cls(
-            model_name=srv.model_name,
-            name=srv.name,
-            self_hosted=True,
-            vllm=srv,
-        )
-
-    @classmethod
-    def from_intended(cls, intended: IntendedDeployment) -> FleetDeployment:
-        """A provider-line deployment. Our rentals go through from_vllm, with their observed server."""
-        return cls(
-            model_name=intended.model_name,
-            name=intended.name,
-            self_hosted=False,
-            api_base=intended.api_base,
-            provider=intended.provider,
-            litellm_model=intended.litellm_model,
-        )
-
-    @property
-    def key(self) -> DeploymentKey:
-        """The deployment's identity: the server's listen URL, or the provider's base, plus our model name."""
-        if self.vllm is not None:
-            return self.vllm.key
-        return deployment_key(self.model_name, api_base=self._api_base)
-
-    @property
-    def label(self) -> str:
-        """How a page or a log line names the deployment: the model, then where.
-
-        Our own: the server's label, "qwen3-8b on Vast 53865410:8001". A
-        provider's: "grok-4 at xAI". One spelling for Work needed,
-        the Deployments rows, the flashes, the action log and the log lines.
-        """
-        if self.vllm is not None:
-            return self.vllm.label
-        return f"{self.model_name} at {self.provider}"
-
-    @property
-    def api_base(self) -> str | None:
-        if self.vllm is not None:
-            return self.vllm.api_base
-        return self._api_base
-
     @property
     def cost_basis(self) -> str | None:
         """Whether this deployment's cost is a capacity estimate or real money.
@@ -739,13 +704,12 @@ class FleetDeployment:
         """The last stored observations, as the one record model_status reads.
 
         record_probe keeps the last probe and the history (fails, last_ok, the
-        loading starts) on the server, and the two LiteLLM reads sit here, so
+        loading starts), and the two LiteLLM reads sit beside them, so
         status() can re-run the same lifecycle function the probe loop uses --
         at the current time, so a Loading deployment that has since outlasted
         the grace window reads Stalled without waiting for the next probe.
         """
-        srv = self.vllm
-        if srv is None:
+        if not self.self_hosted:
             return DeploymentSnapshot(
                 model_name=self.model_name,
                 self_hosted=False,
@@ -757,23 +721,23 @@ class FleetDeployment:
         return DeploymentSnapshot(
             model_name=self.model_name,
             self_hosted=True,
-            probe_ok=srv.last_probe_ok,
-            fails=srv.fails,
-            last_ok=srv.last_ok,
-            vllm_probed_at=srv.vllm_probed_at,
+            probe_ok=self.last_probe_ok,
+            fails=self.fails,
+            last_ok=self.last_ok,
+            vllm_probed_at=self.vllm_probed_at,
             in_litellm=self.in_litellm,
             litellm_healthy=self.litellm_healthy,
             litellm_health_at=self.litellm_health_at,
-            context_window=srv.observed_max_model_len or srv.max_model_len,
-            kv_cache_tokens=srv.kv_cache_tokens,
+            context_window=self.observed_max_model_len or self.max_model_len,
+            kv_cache_tokens=self.kv_cache_tokens,
             litellm_copies=len(self.litellm),
-            config_served_at=srv.config_served_at,
-            reached=srv.reached,
-            first_probed_at=srv.first_probed_at,
-            first_reached_at=srv.first_reached_at,
-            key_rejected=srv.key_rejected,
-            rejected_passes=srv.rejected_passes,
-            unlisted=srv.unlisted,
+            config_served_at=self.config_served_at,
+            reached=self.reached,
+            first_probed_at=self.first_probed_at,
+            first_reached_at=self.first_reached_at,
+            key_rejected=self.key_rejected,
+            rejected_passes=self.rejected_passes,
+            unlisted=self.unlisted,
         )
 
     def status(self, cfg: object, now: float | None = None) -> DeploymentStatus:
@@ -879,15 +843,15 @@ class Fleet:
     def __init__(
         self,
         cfg: Any,
-        servers: list[VllmServer],
-        deployments: list[FleetDeployment] | None = None,
+        deployments: list[FleetDeployment],
         models: dict[str, Any] | None = None,
         after_probe=None,
         provisioning: ProvisioningRecord | None = None,
     ):
         self.cfg = cfg
-        self.servers = servers
-        self.deployments = deployments if deployments is not None else [FleetDeployment.from_vllm(s) for s in servers]
+        # Every intended deployment: our rentals' vLLM processes and the
+        # provider lines. The self-hosted ones are also `servers`.
+        self.deployments = deployments
         # model_name → models.yaml row. POST /model/new copies litellm_params
         # from here; LiteLLM /model/info encrypts them on the way back.
         self.models = models or {}
@@ -936,38 +900,38 @@ class Fleet:
         # How a run happens; a test hands in a recorder instead.
         self.hook_runner = run_hook
 
+    @property
+    def servers(self) -> list[FleetDeployment]:
+        """The self-hosted deployments: one per vLLM process on our rentals, the ones that are placed and probed."""
+        return [dep for dep in self.deployments if dep.self_hosted]
+
     @classmethod
     def from_cfg(cls, cfg: Any, models: list, *, provisioning: ProvisioningRecord | None = None) -> Fleet:
-        """The fleet config intends: one server and one deployment per intended vLLM process,
-        one deployment per provider line. ``models`` is the list loaded at startup; the fleet
-        keeps it, and nothing reads models.yaml again. Requires validate_fleet() already ran on cfg."""
+        """The fleet config intends: one deployment per intended vLLM process and one per provider line.
+        ``models`` is the list loaded at startup; the fleet keeps it, and nothing reads models.yaml
+        again. Requires validate_fleet() already ran on cfg."""
         by_name = {model.model_name: model for model in models}
         local = not gpu_host_api_key(cfg, "vast")
-        servers: list[VllmServer] = []
-        deployments = []
+        deployments: list[FleetDeployment] = []
         for intended in intended_deployments(cfg, models):
-            if not intended.self_hosted:
-                deployments.append(FleetDeployment.from_intended(intended))
-                continue
-            srv = VllmServer.from_intended(intended)
-            if intended.public_port is not None:
+            dep = FleetDeployment.from_intended(intended)
+            if intended.self_hosted and intended.public_port is not None:
                 # Deprecated: the listing supplies the public port now.
                 # The value seeds it until the rental is placed; it is not
                 # refused, so a stale row never stops llmao.
-                index = sum(1 for s in servers if s.host == srv.host)
+                index = sum(1 for d in deployments if d.self_hosted and d.host == dep.host)
                 _LOGGER.warning(
                     "fleet.hosts.%s[%s]: the fourth element (public port %s) is deprecated; "
                     "the provider listing supplies it. Drop it from the row.",
-                    srv.host,
+                    dep.host,
                     index,
                     intended.public_port,
                 )
-                srv.public_port = intended.public_port
-            elif local:
-                srv.public_port = srv.listen_port
-            servers.append(srv)
-            deployments.append(FleetDeployment.from_vllm(srv))
-        return cls(cfg, servers, deployments, models=by_name, provisioning=provisioning)
+                dep.public_port = intended.public_port
+            elif intended.self_hosted and local:
+                dep.public_port = dep.listen_port
+            deployments.append(dep)
+        return cls(cfg, deployments, models=by_name, provisioning=provisioning)
 
     def update_config_fetches(self) -> None:
         """Each pass reads the ConfigFetch source: the last fetch by a server's name is its loading start.
@@ -1067,11 +1031,10 @@ class Fleet:
             if intended.listen_port not in have:
                 self._add_server(intended)
 
-    def _add_server(self, intended: IntendedDeployment) -> VllmServer:
-        srv = VllmServer.from_intended(intended)
-        self.servers.append(srv)
-        self.deployments.append(FleetDeployment.from_vllm(srv))
-        return srv
+    def _add_server(self, intended: IntendedDeployment) -> FleetDeployment:
+        dep = FleetDeployment.from_intended(intended)
+        self.deployments.append(dep)
+        return dep
 
     def approval_display(self, host: str) -> str:
         """'Approved · 15h ago' beside the rows of an approved host; "" for a fleet.hosts member."""
@@ -1180,9 +1143,8 @@ class Fleet:
             client = httpx.AsyncClient(timeout=httpx.Timeout(timeout))
         self.update_config_fetches()
         try:
-            in_litellm_by_srv = {dep.vllm: dep.in_litellm for dep in self.deployments if dep.vllm is not None}
             for srv in self.servers:
-                in_litellm = bool(in_litellm_by_srv.get(srv, False))
+                in_litellm = srv.in_litellm
                 root = srv.root_url
                 if root is None:
                     # No public port: nothing to probe. Leave the state alone.
@@ -1357,7 +1319,7 @@ class Fleet:
                 # Its old machine, and that machine's price, no longer apply.
                 srv.rental = None
 
-    def apply_rentals(self, *sets: ProviderRentals | None) -> list[VllmServer]:
+    def apply_rentals(self, *sets: ProviderRentals | None) -> list[FleetDeployment]:
         """Put each server on its Rental from the providers' sets; the servers some provider names.
 
         The matching rule is rental.match_rental: by address, else the same
@@ -1576,13 +1538,13 @@ def add_refusal(dep) -> str | None:
     None means the row is self-hosted, not already in LiteLLM, and vLLM is
     SERVING. add_deployment itself does not apply this gate.
     """
-    if not dep.self_hosted or dep.vllm is None:
+    if not dep.self_hosted:
         return "not a self-hosted deployment"
     if dep.in_litellm:
         return "already in LiteLLM"
-    if dep.vllm.state in (REJECTED, FOREIGN):
+    if dep.state in (REJECTED, FOREIGN):
         return "vLLM rejects our key"
-    if dep.vllm.state != HEALTHY:
+    if dep.state != HEALTHY:
         return "vLLM is not serving yet"
     if not dep.api_base:
         return "its public address is not known yet"
@@ -1601,11 +1563,11 @@ def remove_refusal(dep) -> str | None:
     serving, which this function would have refused. A serving rental keeps its
     route in both paths.
     """
-    if not dep.self_hosted or dep.vllm is None:
+    if not dep.self_hosted:
         return "not a self-hosted deployment"
     if not dep.in_litellm:
         return "not in LiteLLM"
-    if dep.vllm.state not in (UNHEALTHY, STALLED, REJECTED, FOREIGN):
+    if dep.state not in (UNHEALTHY, STALLED, REJECTED, FOREIGN):
         return "vLLM is still healthy"
     return None
 

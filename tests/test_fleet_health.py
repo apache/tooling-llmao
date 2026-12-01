@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Fleet VllmServer health state machine (no real vLLM)."""
+"""Fleet deployment health state machine (no real vLLM)."""
 
 import asyncio
 import time
@@ -25,7 +25,6 @@ from box import Box
 from llmao.fleet import (
     Fleet,
     FleetDeployment,
-    VllmServer,
     add_refusal,
 )
 from llmao.model_status import (
@@ -66,6 +65,7 @@ class _Resp:
 
 def _server(**kwargs):
     defaults = dict(
+        self_hosted=True,
         model_name="gemma4-26b",
         name="gemma4-26b",
         host="203.0.113.101",
@@ -76,7 +76,7 @@ def _server(**kwargs):
         public_port=8001,
     )
     defaults.update(kwargs)
-    return VllmServer(**defaults)
+    return FleetDeployment(**defaults)
 
 
 def _record(
@@ -180,7 +180,7 @@ def test_model_rollup_aggregate():
     b.config_served_at = 9_990.0
     _record(b, False, now=10_000.0, grace_s=1800, fail_threshold=3, err="refused")
     cfg = Box({"fleet": dict(FLEET_KNOBS)})
-    fleet = Fleet(cfg=cfg, servers=[a, b])
+    fleet = Fleet(cfg=cfg, deployments=[a, b])
     assert fleet.model_rollup("gemma4-26b", now=10_000.0).rollup == AVAILABLE
     # Loading is not counted, so a model with only that replica is unavailable.
     assert fleet.model_rollup("qwen3-8b").rollup == UNAVAILABLE
@@ -193,7 +193,7 @@ def test_the_record_keeps_every_fetch_by_name():
     assert record.note("primary", now=50.0) == ConfigFetch("primary", 42.0, 50.0, 2)
     assert record.fetched_at("primary") == 50.0
     assert record.fetched_at("never") is None
-    fleet = Fleet(cfg=None, servers=[], provisioning=record)
+    fleet = Fleet(cfg=None, deployments=[], provisioning=record)
     assert fleet.config_fetch_display("never") == "—"
     assert fleet.config_fetch_display("primary") != "—"
 
@@ -201,7 +201,7 @@ def test_the_record_keeps_every_fetch_by_name():
 def test_a_stranger_is_a_fetch_whose_name_nothing_intends():
     """The record does not know membership; the fleet's join makes the split."""
     cfg = Box({"fleet": {"hosts": {"203.0.113.10": []}}})
-    fleet = Fleet(cfg=cfg, servers=[])
+    fleet = Fleet(cfg=cfg, deployments=[])
     fleet.provisioning.note("198.51.100.8", now=10)
     fleet.provisioning.note("198.51.100.8", now=20)
     fleet.provisioning.note("203.0.113.10", now=30)
@@ -222,17 +222,17 @@ def test_the_record_is_capped_at_the_oldest_last_seen():
 
 
 def test_add_refusal_until_serving():
-    dep = FleetDeployment.from_vllm(_server())
+    dep = _server()
     assert add_refusal(dep) == "vLLM is not serving yet"
-    dep.vllm.state = HEALTHY
+    dep.state = HEALTHY
     assert add_refusal(dep) is None
     _registered(dep)
     assert add_refusal(dep) == "already in LiteLLM"
 
 
 def test_add_refusal_without_a_public_address():
-    dep = FleetDeployment.from_vllm(_server(public_port=None))
-    dep.vllm.state = HEALTHY
+    dep = _server(public_port=None)
+    dep.state = HEALTHY
     assert add_refusal(dep) == "its public address is not known yet"
 
 
@@ -254,33 +254,32 @@ def _skew_manager(fleet, info, health=None):
 
 
 def test_skew_sentences_replace_old_phrases():
-    srv = _server()
+    dep = _server()
     # Loading: config served, first probe still failing. The skew runner
     # reads the stored observation, so the state is set via probes.
     # The skew runners compute signals at real time.time(), so the probe
     # observation must be fresh for it to count.
-    srv.config_served_at = time.time() - 1.0
-    _record(srv, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
-    assert srv.state == LOADING
-    dep = FleetDeployment.from_vllm(srv)
+    dep.config_served_at = time.time() - 1.0
+    _record(dep, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
+    assert dep.state == LOADING
     dep.skew = ["missing from LiteLLM", "LiteLLM health disagrees"]
-    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), servers=[srv], deployments=[dep])
+    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), deployments=[dep])
     backend, litellm = _skew_manager(fleet, [])
     asyncio.run(backend.check_config_skew())
     # Loading is not a missing-route badge. The old sentence is dropped.
     assert dep.skew == []
     assert "missing from LiteLLM" not in dep.skew
-    _record(srv, True, now=time.time(), grace_s=1800, fail_threshold=3)
-    assert srv.state == HEALTHY
+    _record(dep, True, now=time.time(), grace_s=1800, fail_threshold=3)
+    assert dep.state == HEALTHY
     asyncio.run(backend.check_config_skew())
     assert dep.skew == [SKEW_INTENDED_NOT_IN_LITELLM]
-    base = srv.api_base
+    base = dep.api_base
     litellm.health = {"unhealthy_endpoints": [{"api_base": base}], "healthy_endpoints": []}
     asyncio.run(backend.check_health_skew())
     assert SKEW_VLLM_UP_LITELLM_DOWN in dep.skew
     for _ in range(3):
-        _record(srv, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
-    assert srv.state == UNHEALTHY
+        _record(dep, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
+    assert dep.state == UNHEALTHY
     litellm.health = {"healthy_endpoints": [{"api_base": base}], "unhealthy_endpoints": []}
     asyncio.run(backend.check_health_skew())
     assert SKEW_VLLM_DOWN_LITELLM_UP in dep.skew
@@ -288,9 +287,8 @@ def test_skew_sentences_replace_old_phrases():
 
 
 def test_extra_routes_are_per_port_and_model():
-    srv = _server()
-    dep = FleetDeployment.from_vllm(srv)
-    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), servers=[srv], deployments=[dep])
+    dep = _server()
+    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), deployments=[dep])
     info = [
         {"model_name": "other-a", "litellm_params": {"api_base": "http://203.0.113.101:9001/v1"}},
         {"model_name": "other-b", "litellm_params": {"api_base": "http://203.0.113.101:9002/v1"}},
@@ -308,16 +306,15 @@ def test_extra_routes_are_per_port_and_model():
 
 
 def test_duplicates_survive_the_health_check_and_clear_with_the_extra_copy():
-    srv = _server()
-    srv.state = HEALTHY
-    dep = FleetDeployment.from_vllm(srv)
-    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), servers=[srv], deployments=[dep])
-    copy = {"model_name": srv.model_name, "litellm_params": {"api_base": srv.api_base}}
+    dep = _server()
+    dep.state = HEALTHY
+    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), deployments=[dep])
+    copy = {"model_name": dep.model_name, "litellm_params": {"api_base": dep.api_base}}
     stamped = [{**copy, "model_info": {"id": n, "llmao_key": dep.key.url}} for n in ("one", "two")]
     backend, litellm = _skew_manager(fleet, stamped)
     asyncio.run(backend.check_config_skew())
     assert SKEW_DUPLICATED in dep.skew
-    litellm.health = {"healthy_endpoints": [{"api_base": srv.api_base}], "unhealthy_endpoints": []}
+    litellm.health = {"healthy_endpoints": [{"api_base": dep.api_base}], "unhealthy_endpoints": []}
     asyncio.run(backend.check_health_skew())
     assert SKEW_DUPLICATED in dep.skew
     litellm.info = stamped[:1]
@@ -328,9 +325,8 @@ def test_duplicates_survive_the_health_check_and_clear_with_the_extra_copy():
 
 
 def test_add_calls_deployment_only_when_serving():
-    srv = _server()
-    dep = FleetDeployment.from_vllm(srv)
-    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}}}), servers=[srv], deployments=[dep])
+    dep = _server()
+    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}}}), deployments=[dep])
     added = []
 
     def attempt():
@@ -341,7 +337,7 @@ def test_add_calls_deployment_only_when_serving():
 
     attempt()
     assert added == []
-    srv.state = HEALTHY
+    dep.state = HEALTHY
     attempt()
     assert added == [dep]
 
@@ -408,7 +404,7 @@ def test_probe_skips_without_public_port():
         async def aclose(self):
             return None
 
-    fleet = Fleet(cfg=cfg, servers=[s])
+    fleet = Fleet(cfg=cfg, deployments=[s])
     asyncio.run(fleet.probe_all(client=_Boom(), now=1.0))
     assert s.state == AWAITING
 
@@ -420,7 +416,7 @@ def test_an_orphan_serving_the_name_makes_the_model_mixed_once_the_strip_shows_i
 
     s = _server()
     _record(s, True, now=time.time(), grace_s=1800, fail_threshold=3)
-    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), servers=[s])
+    fleet = Fleet(cfg=Box({"fleet": {"hosts": {}, **FLEET_KNOBS}}), deployments=[s])
     _registered(fleet.deployments[0])
     assert fleet.model_rollup("gemma4-26b").privacy == PRIVATE
     stranger = LiteLLMDeployment(id="x", model_name="gemma4-26b", api_base="http://198.51.100.9:18490", key=None)
@@ -435,7 +431,7 @@ def test_an_orphan_serving_the_name_makes_the_model_mixed_once_the_strip_shows_i
 
 def test_model_in_litellm():
     s = _server()
-    fleet = Fleet(cfg=None, servers=[s])
+    fleet = Fleet(cfg=None, deployments=[s])
     assert fleet.model_in_litellm("gemma4-26b") is False
     _registered(fleet.deployments[0])
     assert fleet.model_in_litellm("gemma4-26b") is True
@@ -632,7 +628,7 @@ def test_probe_all_scrapes_from_root_not_api_base():
             return _Resp(404)
 
     cfg = Box({"fleet": Box({"health_timeout_s": 1, "health_grace_s": 1800, "health_fail_threshold": 3})})
-    fleet = Fleet(cfg=cfg, servers=[s])
+    fleet = Fleet(cfg=cfg, deployments=[s])
     asyncio.run(fleet.probe_all(client=_Client(), now=1.0))
 
     assert s.state == HEALTHY
@@ -735,7 +731,7 @@ def test_an_unlisted_host_with_no_address_is_still_an_attempt():
         async def aclose(self):
             return None
 
-    fleet = Fleet(cfg=cfg, servers=[s])
+    fleet = Fleet(cfg=cfg, deployments=[s])
     asyncio.run(fleet.probe_all(client=_Boom(), now=1.0))
     assert (s.state, s.first_probed_at, s.last_error) == (AWAITING, 1.0, "no address to dial")
     asyncio.run(fleet.probe_all(client=_Boom(), now=1801.0))
@@ -765,7 +761,7 @@ class _KeyClient(StreamsViaGet):
 
 def _key_fleet(s):
     cfg = Box({"fleet": Box({"health_timeout_s": 1, "health_grace_s": 1800, "health_fail_threshold": 3})})
-    return Fleet(cfg=cfg, servers=[s])
+    return Fleet(cfg=cfg, deployments=[s])
 
 
 def test_a_refused_key_is_rejected_and_asked_again_every_pass():
@@ -815,10 +811,9 @@ def test_a_failed_probe_interrupts_the_rejected_run():
 def test_rejected_and_foreign_may_be_removed_but_not_added():
     from llmao.fleet import remove_refusal
 
-    s = _server()
-    dep = FleetDeployment.from_vllm(s)
+    dep = _server()
     for state in (REJECTED, FOREIGN):
-        s.state = state
+        dep.state = state
         dep.litellm = ()
         assert add_refusal(dep) == "vLLM rejects our key"
         _registered(dep)

@@ -115,7 +115,7 @@ def _place(fleet, mapping) -> None:
 
 
 def _approvable(cfg, models):
-    fleet = Fleet(cfg=cfg, servers=[], models={m.model_name: m for m in models})
+    fleet = Fleet(cfg=cfg, deployments=[], models={m.model_name: m for m in models})
     return fleet
 
 
@@ -432,8 +432,7 @@ def test_approved_host_gains_the_sibling_port():
     models = load_models(EXAMPLE)
     fleet = _approvable(cfg, models)
     fleet.approve_models("198.51.100.8", ["qwen3-8b", "gemma4-26b"])
-    fleet.servers = [s for s in fleet.servers if s.listen_port == 8001]
-    fleet.deployments = [d for d in fleet.deployments if d.vllm.listen_port == 8001]
+    fleet.deployments = [d for d in fleet.deployments if d.listen_port == 8001]
     fleet._materialize_approved("198.51.100.8")
     assert sorted(s.listen_port for s in fleet.servers) == [8001, 8002]
 
@@ -504,7 +503,7 @@ def test_the_bearer_is_minted_once_with_the_intent(legacy_pair):
 
     Shared for LEGACY_SERVERS, derived from the salt for every other rental.
     The server carries it, so the probe asks /v1/models with it and the
-    executor registers it (deployment_body reads dep.vllm.api_key); neither
+    executor registers it (deployment_body reads dep.api_key); neither
     derives anything.
     """
     cfg = _cfg({"192.0.2.9": [["gemma4-26b", 8001]], "203.0.113.101": [["qwen3-8b", 8001]]})
@@ -514,8 +513,8 @@ def test_the_bearer_is_minted_once_with_the_intent(legacy_pair):
     validate_fleet(cfg, models=models)
     fleet = Fleet.from_cfg(cfg, models=models)
     legacy, other = fleet.deployments
-    assert legacy.vllm.api_key == "sk-shared"
-    assert other.vllm.api_key == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8001)
+    assert legacy.api_key == "sk-shared"
+    assert other.api_key == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8001)
     assert vllm_api_key(cfg, "213.173.110.78", 8003) == "sk-shared"
 
 

@@ -27,7 +27,7 @@ import pytest
 from box import Box
 
 from llmao.capacity import HOUR_S, HourlyRollup
-from llmao.fleet import Fleet, FleetDeployment, VllmServer
+from llmao.fleet import Fleet, FleetDeployment
 from llmao.sampler import MetricsSampler, sample_interval
 from llmao.vllm_client import parse_kv_cache_tokens, parse_metrics
 
@@ -96,9 +96,10 @@ def test_the_old_name_still_works_with_a_warning(caplog):
 
 
 def _server(host, *, public_port=8001):
-    return VllmServer(
+    return FleetDeployment(
         model_name="qwen3-8b",
         name="qwen3-8b",
+        self_hosted=True,
         host=host,
         listen_port=8001,
         hf_model="Qwen/Qwen3-8B",

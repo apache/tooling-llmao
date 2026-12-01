@@ -23,7 +23,7 @@ import logging
 import pytest
 from box import Box
 
-from llmao.fleet import Fleet, VllmServer, validate_fleet
+from llmao.fleet import Fleet, FleetDeployment, validate_fleet
 from llmao.model_status import AWAITING
 from llmao.models import load_models
 from llmao.rental import ProviderRentals
@@ -83,17 +83,18 @@ def test_truncated_page_still_returns_what_we_have(caplog):
     assert "not paginating" in caplog.text
 
 
-def _placed(host: str) -> VllmServer:
-    s = VllmServer(
+def _placed(host: str) -> FleetDeployment:
+    s = FleetDeployment(
         model_name="gemma4-26b",
         name="gemma4-26b",
+        self_hosted=True,
         host=host,
         listen_port=8001,
         hf_model="google/gemma",
         api_key="sk-x",
         args=[],
     )
-    fleet = Fleet(cfg=None, servers=[s])
+    fleet = Fleet(cfg=None, deployments=[s])
     fleet.apply_rentals(ProviderRentals("Vast", rentals_from_body({"instances": [INSTANCE], "total_instances": 1})))
     return s
 

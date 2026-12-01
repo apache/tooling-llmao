@@ -244,8 +244,8 @@ class DeploymentManager:
         else:
             params = dict(entry.litellm_params)
             params["api_base"] = dep.api_base
-            if dep.self_hosted and dep.vllm is not None and dep.vllm.api_key:
-                params["api_key"] = dep.vllm.api_key
+            if dep.self_hosted and dep.api_key:
+                params["api_key"] = dep.api_key
             params["order"] = ORDER_SELF_HOSTED
 
         info: dict[str, Any] = {
@@ -394,13 +394,12 @@ class DeploymentManager:
         a provider's listing claims.
         """
         for dep in self.fleet.deployments:
-            if not dep.self_hosted or dep.vllm is None:
+            if not dep.self_hosted:
                 continue
-            srv = dep.vllm
-            if srv.state == HEALTHY and dep.api_base and not dep.in_litellm:
+            if dep.state == HEALTHY and dep.api_base and not dep.in_litellm:
                 await self._each(self.add_deployment, dep)
             elif dep.in_litellm and (
-                srv.state in (UNHEALTHY, STALLED, REJECTED, FOREIGN) or (srv.unlisted and srv.state != HEALTHY)
+                dep.state in (UNHEALTHY, STALLED, REJECTED, FOREIGN) or (dep.unlisted and dep.state != HEALTHY)
             ):
                 await self._each(self.delete_deployment, dep)
 

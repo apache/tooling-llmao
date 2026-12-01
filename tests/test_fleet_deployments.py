@@ -22,7 +22,7 @@ import re
 import pytest
 from box import Box
 
-from llmao.fleet import Fleet, validate_fleet
+from llmao.fleet import Fleet, FleetDeployment, validate_fleet
 from llmao.models import load_models
 from tests.test_fleet import EXAMPLE, FLEET_KNOBS, _cfg
 from tests.test_fleet_health import _server
@@ -34,7 +34,7 @@ def test_from_cfg_one_deployment_per_vllm():
     assert len(fleet.deployments) == 1
     dep = fleet.deployments[0]
     assert dep.self_hosted is True
-    assert dep.vllm is fleet.servers[0]
+    assert dep is fleet.servers[0]
     assert dep.api_base == "http://127.0.0.1:8001/v1"
 
 
@@ -78,11 +78,10 @@ def test_where_a_model_is_served_comes_from_its_deployments():
     assert set(by_name) == {"gemma4-26b", "grok-4@xai", "grok-4@openrouter", "gemma4-26b@openrouter"}
 
     ours = by_name["gemma4-26b"]
-    assert ours.self_hosted and ours.vllm is not None and ours.provider is None
+    assert ours.self_hosted and ours.provider is None
 
     bought = by_name["gemma4-26b@openrouter"]
     assert bought.self_hosted is False
-    assert bought.vllm is None
     assert bought.provider == "openrouter"
     assert bought.litellm_model == "openrouter/google/gemma-4-26b-a4b-it"
     assert bought.api_base == "https://openrouter.ai/api/v1"
@@ -115,8 +114,8 @@ def test_providers_are_validated_at_startup(change, message):
         validate_fleet(cfg, models=models)
 
 
-def test_auto_deployments_from_servers_ctor():
+def test_the_servers_are_the_self_hosted_deployments():
     s = _server()
-    fleet = Fleet(cfg=None, servers=[s])
-    assert len(fleet.deployments) == 1
-    assert fleet.deployments[0].vllm is s
+    bought = FleetDeployment(model_name="grok-4", name="grok-4", self_hosted=False)
+    fleet = Fleet(cfg=None, deployments=[s, bought])
+    assert fleet.servers == [s]

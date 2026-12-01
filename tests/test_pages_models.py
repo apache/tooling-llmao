@@ -31,7 +31,7 @@ import asfquart
 import ezt
 from box import Box
 
-from llmao.fleet import ORPHAN_PASSES, Fleet, FleetDeployment, VllmServer, remove_refusal
+from llmao.fleet import ORPHAN_PASSES, Fleet, FleetDeployment, remove_refusal
 from llmao.intent import Approval, provider_intent
 from llmao.model_status import (
     AVAILABLE,
@@ -67,10 +67,11 @@ def _app():
     return pages
 
 
-def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> VllmServer:
-    srv = VllmServer(
+def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> FleetDeployment:
+    srv = FleetDeployment(
         model_name=name,
         name=name,
+        self_hosted=True,
         host=host,
         listen_port=port,
         hf_model="org/model",
@@ -105,13 +106,10 @@ def _fleet(*servers) -> Fleet:
             }
         }
     )
-    deployments = []
-    for srv in servers:
-        dep = FleetDeployment.from_vllm(srv)
+    for dep in servers:
         _registered(dep)
         _health(dep, True)
-        deployments.append(dep)
-    return Fleet(cfg=cfg, servers=list(servers), deployments=deployments)
+    return Fleet(cfg=cfg, deployments=list(servers))
 
 
 def _catalog(name: str, *, modality: str = "text+vision") -> dict:
@@ -183,7 +181,7 @@ def test_commercial_is_external_and_has_no_concurrency():
             }
         }
     )
-    fleet = Fleet(cfg=cfg, servers=[], deployments=[dep])
+    fleet = Fleet(cfg=cfg, deployments=[dep])
     rows = pages.model_catalog_rows(fleet, [_catalog("claude", modality="text")])
     assert rows[0].rollup == AVAILABLE
     assert not rows[0].private
@@ -199,7 +197,7 @@ def test_attention_items_lists_only_actionable_items():
     healthy = _server("gemma")  # not actionable on its own
     down = _server("qwen", host="203.0.113.102", port=8002, ok=False)
     fleet = _fleet(healthy, down)
-    next(d for d in fleet.deployments if d.vllm is down).skew.append(SKEW_VLLM_UP_LITELLM_DOWN)
+    next(d for d in fleet.deployments if d is down).skew.append(SKEW_VLLM_UP_LITELLM_DOWN)
     fleet.provisioning.note("192.0.2.7", now=time.time() - 100)
     fleet.provisioning.fetches["192.0.2.7"] = ConfigFetch("192.0.2.7", time.time() - 100, time.time() - 5, 3)
 
@@ -241,9 +239,10 @@ def test_admin_rows_carry_their_models_deployments_and_summary():
     healthy = _server("gemma")
     down = _server("gemma", host="203.0.113.102", port=8002, ok=False)
     # A fresh rental that has fetched config but not been probed: Loading.
-    loading = VllmServer(
+    loading = FleetDeployment(
         model_name="qwen",
         name="qwen",
+        self_hosted=True,
         host="203.0.113.103",
         listen_port=8003,
         hf_model="org/model",
@@ -274,10 +273,11 @@ def test_non_admin_rows_have_no_admin_fields():
 def test_awaiting_row_shows_the_last_probe():
     pages = _app()
 
-    def fresh(host: str, port: int) -> VllmServer:
-        return VllmServer(
+    def fresh(host: str, port: int) -> FleetDeployment:
+        return FleetDeployment(
             model_name="qwen",
             name="qwen",
+            self_hosted=True,
             host=host,
             listen_port=port,
             hf_model="org/model",
@@ -517,7 +517,7 @@ def test_drill_down_renders_add_and_remove_actions():
     d = _server("gemma", host="203.0.113.104", ok=False)  # unhealthy, not in LiteLLM -> disabled Add
     fleet = _fleet(a, b, c, d)
     for dep in fleet.deployments:  # _fleet defaults every rental into LiteLLM
-        if dep.vllm.host in ("203.0.113.102", "203.0.113.104"):
+        if dep.host in ("203.0.113.102", "203.0.113.104"):
             dep.litellm = ()
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True)
     out = _render(rows, admin=True)
@@ -591,7 +591,7 @@ def test_two_ports_on_one_host_are_two_deployments():
     # host + name alone still finds a deployment; the port tells two apart.
     assert len(pages._match_deployments(fleet, "qwen", "203.0.113.109")) == 1
     assert len(pages._match_deployments(fleet, "gemma", "203.0.113.109")) == 2
-    assert [d.vllm for d in pages._match_deployments(fleet, "gemma", "203.0.113.109", "8005")] == [also_down]
+    assert pages._match_deployments(fleet, "gemma", "203.0.113.109", "8005") == [also_down]
 
 
 def test_healthy_row_has_one_menu_entry_and_no_clutter():
@@ -666,9 +666,10 @@ def test_diagnostics_say_a_failed_litellm_check_plainly():
 
 def test_awaiting_row_has_no_diagnostics_line():
     pages = _app()
-    quiet = VllmServer(
+    quiet = FleetDeployment(
         model_name="qwen",
         name="qwen",
+        self_hosted=True,
         host="203.0.113.106",
         listen_port=8001,
         hf_model="org/model",

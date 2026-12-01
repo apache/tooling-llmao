@@ -337,7 +337,7 @@ def test_a_stamped_deployment_is_found_after_a_remap():
     """
     fleet = _listen_and_public()
     (dep,) = fleet.deployments
-    dep.vllm.state = UNHEALTHY
+    dep.state = UNHEALTHY
     _registered(dep)
     stale = {
         "model_name": "gemma4-26b",
@@ -359,7 +359,7 @@ def test_a_stamp_for_another_key_is_not_this_deployment():
     """Same model name and, by coincidence, the same address: the stamp says it is another rental's."""
     fleet = _listen_and_public()
     (dep,) = fleet.deployments
-    dep.vllm.state = UNHEALTHY
+    dep.state = UNHEALTHY
     row = {
         "model_name": "gemma4-26b",
         "litellm_params": {"api_base": "http://203.0.113.107:12711/v1"},
@@ -404,7 +404,7 @@ def test_duplicates_under_one_key_are_skew_and_all_go_together():
     assert len(dep.litellm) == 2
     assert SKEW_DUPLICATED in dep.skew
     assert fleet.orphans == []
-    dep.vllm.state = UNHEALTHY
+    dep.state = UNHEALTHY
     asyncio.run(be.sync_selfhost())
     assert [c.json["id"] for c in be._transport.calls if c.path == "model/delete"] == ["one", "two"]
     assert dep.in_litellm is False
@@ -471,7 +471,7 @@ ACCOUNTS = Box(
 def _bought(*pds):
     deps = [FleetDeployment.from_intended(pd) for pd in pds]
     models = {pd.model_name: Box(model_name=pd.model_name, model_info=Box()) for pd in pds}
-    return Fleet(ACCOUNTS, [], deployments=deps, models=models), deps
+    return Fleet(ACCOUNTS, deps, models=models), deps
 
 
 def test_a_provider_deployment_is_built_from_config():

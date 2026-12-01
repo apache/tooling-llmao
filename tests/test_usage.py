@@ -101,8 +101,7 @@ def _usage(days, *, now=NOON, page_size=1000, window=7):
     # gemma runs on our own rental; claude-opus-5 is bought in
     fleet = Fleet(
         None,
-        [],
-        deployments=[
+        [
             FleetDeployment(model_name="gemma4-26b", name="gemma4-26b", self_hosted=True),
             FleetDeployment(model_name="claude-opus-5", name="claude-opus-5", self_hosted=False),
         ],
@@ -242,10 +241,10 @@ def test_a_model_served_both_ways_is_not_called_an_estimate():
     """
     ours = FleetDeployment(model_name="m", name="m", self_hosted=True)
     bought = FleetDeployment(model_name="m", name="m-bedrock", self_hosted=False)
-    assert Fleet(None, [], deployments=[ours]).cost_basis("m") == "derived_capacity"
-    assert Fleet(None, [], deployments=[ours, bought]).cost_basis("m") is None
-    assert Fleet(None, [], deployments=[bought]).cost_basis("m") is None
-    assert Fleet(None, [], deployments=[]).cost_basis("never-heard-of-it") is None
+    assert Fleet(None, [ours]).cost_basis("m") == "derived_capacity"
+    assert Fleet(None, [ours, bought]).cost_basis("m") is None
+    assert Fleet(None, [bought]).cost_basis("m") is None
+    assert Fleet(None, []).cost_basis("never-heard-of-it") is None
 
 
 def test_a_key_llmao_did_not_issue_is_kept():
@@ -471,8 +470,7 @@ def _bought_usage(days):
     b = _usage(days)
     b.fleet = Fleet(
         None,
-        [],
-        deployments=[
+        [
             FleetDeployment.from_intended(provider_intent("xai", "grok-4", "xai/grok-4", "https://api.x.ai/v1")),
             FleetDeployment.from_intended(
                 provider_intent("openrouter", "grok-4", "openrouter/x-ai/grok-4", "https://openrouter.ai/api/v1")

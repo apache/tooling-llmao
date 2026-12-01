@@ -503,14 +503,13 @@ the same `Fleet`; it and its `DeploymentManager`
 confirms every write by re-reading `/model/info`) are the only things
 that write deployments to LiteLLM. The lifecycle/skew logic in
 `model_status.py` works on a `DeploymentSnapshot`, a frozen record a
-deployment builds out of itself and its server (`FleetDeployment.snapshot`),
-and returns a status object (`snapshot.status`), with no shared mutable
-state.
+deployment builds out of itself (`FleetDeployment.snapshot`), and returns a
+status object (`snapshot.status`), with no shared mutable state.
 
 ```mermaid
 classDiagram
   class Fleet {
-    +servers: list~VllmServer~
+    +servers: the self-hosted deployments
     +deployments: list~FleetDeployment~
     +models: models.yaml rows
     +provisioning: ProvisioningRecord
@@ -527,18 +526,9 @@ classDiagram
     +model_rollup()
   }
   class FleetDeployment {
-    +model_name, name
-    +self_hosted
-    +vllm: VllmServer
-    +provider, litellm_model
-    +litellm: tuple~LiteLLMDeployment~
-    +litellm_health: LiteLLMHealth
-    +skew: list
-    +api_base
-    +in_litellm
-  }
-  class VllmServer {
     +model_name, name, served_name
+    +self_hosted
+    +provider, litellm_model
     +host, address, listen_port, public_port
     +api_key
     +rental: Rental
@@ -549,6 +539,11 @@ classDiagram
     +last_ok, fails
     +key_rejected, rejected_passes
     +kv_cache_tokens, observed_max_model_len
+    +litellm: tuple~LiteLLMDeployment~
+    +litellm_health: LiteLLMHealth
+    +skew: list
+    +api_base
+    +in_litellm
     +record_probe()
   }
   class IntendedDeployment {
@@ -604,13 +599,10 @@ classDiagram
   class DeploymentStatus
   class ModelStatus
 
-  Fleet "1" *-- "0..n" VllmServer : servers
   Fleet "1" *-- "0..n" FleetDeployment : deployments
   Fleet "1" *-- "0..n" Approval : approvals
-  FleetDeployment "1" o-- "0..1" VllmServer : vllm
-  VllmServer "1" o-- "0..1" Rental : placed on
-  VllmServer "1" o-- "0..1" VllmProbe : last probe
-  VllmServer ..> IntendedDeployment : from_intended()
+  FleetDeployment "1" o-- "0..1" Rental : placed on
+  FleetDeployment "1" o-- "0..1" VllmProbe : last probe
   FleetDeployment ..> IntendedDeployment : from_intended()
   Fleet "1" -- "1" LiteLLMBackend : held by
   LiteLLMBackend "1" *-- "1" DeploymentManager : deployments

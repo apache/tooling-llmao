@@ -41,7 +41,7 @@ def normalize_peer_ip(addr: str | None) -> str:
 def norm_base(url: object) -> str:
     """The canonical form of a base URL.
 
-    The same deployment turns up with a trailing ``/v1`` (``VllmServer.api_base``,
+    The same deployment turns up with a trailing ``/v1`` (``FleetDeployment.api_base``,
     and the ``litellm_params.api_base`` copied from it) and without it
     (``asf_api_base``, routes pushed before the suffix), with and without a
     trailing slash, and with the host in whatever case the hand that typed it
