@@ -23,8 +23,8 @@ import logging
 import pytest
 from box import Box
 
-from llmao.fleet import Fleet, FleetDeployment, validate_fleet
-from llmao.model_status import AWAITING
+from llmao.deployment import AWAITING, Deployment
+from llmao.fleet import Fleet, validate_fleet
 from llmao.models import load_models
 from llmao.rental import ProviderRentals
 from llmao.vast_client import ports_from_instance, rentals_from_body
@@ -84,7 +84,7 @@ def test_truncated_page_still_returns_what_we_have(caplog):
     assert "not paginating" in caplog.text
 
 
-def _placed(host: str) -> FleetDeployment:
+def _placed(host: str) -> Deployment:
     s = _deployment(_intent(host=host, public_port=None))
     fleet = Fleet(cfg=None, deployments=[s])
     fleet.apply_rentals(ProviderRentals("Vast", rentals_from_body({"instances": [INSTANCE], "total_instances": 1})))

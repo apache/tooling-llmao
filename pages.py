@@ -46,14 +46,7 @@ from dunamai import Version
 from llmao import auth, fmt
 from llmao.access_requests import APPROVAL_TTL_DAYS
 from llmao.auth import LlmaoRequirements, current_identity, identity_from_session
-from llmao.fleet import (
-    ORPHAN_PASSES,
-    add_refusal,
-    fetch_detail,
-    orphan_refusal,
-    remove_refusal,
-)
-from llmao.model_status import (
+from llmao.deployment import (
     AVAILABLE,
     AWAITING,
     CONFIGURED,
@@ -70,6 +63,13 @@ from llmao.model_status import (
     STALLED,
     UNAVAILABLE,
     UNHEALTHY,
+)
+from llmao.fleet import (
+    ORPHAN_PASSES,
+    add_refusal,
+    fetch_detail,
+    orphan_refusal,
+    remove_refusal,
 )
 from llmao.models import VllmRecipe, model_available_for, model_in_service, ux_models
 from llmao.planning import Advisor, days_to_read, summarise_capacity, summarise_demand, summarise_spend

@@ -60,8 +60,8 @@ def test_norm_base_host_case_and_mapped_ipv6():
 def test_norm_base_makes_skew_comparison_match():
     """The comparison this exists for.
 
-    check_config_skew compares FleetDeployment.api_base against what LiteLLM reports.
-    FleetDeployment.api_base ends in /v1; a deployment pushed before that, or a
+    check_config_skew compares Deployment.api_base against what LiteLLM reports.
+    Deployment.api_base ends in /v1; a deployment pushed before that, or a
     models.yaml row, may lack it. Without normalisation on both sides the
     same deployment never matches, and the skew check reports a missing
     deployment that is actually present.

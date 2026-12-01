@@ -22,13 +22,7 @@ import time
 
 from box import Box
 
-from llmao.fleet import (
-    Fleet,
-    FleetDeployment,
-    add_refusal,
-)
-from llmao.intent import HOSTS, IntendedDeployment
-from llmao.model_status import (
+from llmao.deployment import (
     AVAILABLE,
     AWAITING,
     FOREIGN,
@@ -43,7 +37,13 @@ from llmao.model_status import (
     STALLED,
     UNAVAILABLE,
     UNHEALTHY,
+    Deployment,
 )
+from llmao.fleet import (
+    Fleet,
+    add_refusal,
+)
+from llmao.intent import HOSTS, IntendedDeployment
 from llmao.models import VllmRecipe
 from llmao.provisioning import FETCH_CAP, ConfigFetch, ProvisioningRecord
 from llmao.proxy.deployments import DeploymentManager, LiteLLMDeployment, LiteLLMHealth
@@ -90,9 +90,9 @@ def _intent(
     )
 
 
-def _deployment(intent) -> FleetDeployment:
+def _deployment(intent) -> Deployment:
     """A deployment with the thresholds Fleet.from_cfg would hand it."""
-    return FleetDeployment(intent, **THRESHOLDS)
+    return Deployment(intent, **THRESHOLDS)
 
 
 def _server(**kwargs):
@@ -428,8 +428,8 @@ def test_probe_skips_without_public_port():
 
 
 def test_an_orphan_serving_the_name_makes_the_model_mixed_once_the_strip_shows_it():
+    from llmao.deployment import MIXED, PRIVATE
     from llmao.fleet import ORPHAN_PASSES
-    from llmao.model_status import MIXED, PRIVATE
     from llmao.proxy.deployments import LiteLLMDeployments
 
     s = _server()

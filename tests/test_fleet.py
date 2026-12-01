@@ -25,14 +25,13 @@ import pytest
 import yaml
 from box import Box
 
+from llmao.deployment import AWAITING, HEALTHY, LOADING, Deployment
 from llmao.fleet import (
     Fleet,
-    FleetDeployment,
     normalize_peer_ip,
     validate_fleet,
 )
 from llmao.intent import UnknownHostError, derive_vllm_api_key, provider_intent, vllm_api_key
-from llmao.model_status import AWAITING, HEALTHY, LOADING
 from llmao.models import VllmRecipe, load_models
 from llmao.provisioning import HOST_HEADER, config_for_host, rental_name
 from llmao.rental import ProviderRentals, Rental
@@ -724,5 +723,5 @@ def test_a_deployment_is_named_by_its_model_and_its_rental():
     fleet.apply_rentals(ProviderRentals("Vast", {rental.id: rental}))
     assert named.label == "qwen3-8b on Vast 53865410:8001"
     assert sorted(d.label for d in fleet.deployments) == sorted([named.label, legacy.label])
-    bought = FleetDeployment(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"), **THRESHOLDS)
+    bought = Deployment(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"), **THRESHOLDS)
     assert bought.label == "grok-4 at xAI"

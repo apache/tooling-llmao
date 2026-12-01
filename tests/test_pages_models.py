@@ -31,9 +31,7 @@ import asfquart
 import ezt
 from box import Box
 
-from llmao.fleet import ORPHAN_PASSES, Fleet, FleetDeployment, remove_refusal
-from llmao.intent import Approval, provider_intent
-from llmao.model_status import (
+from llmao.deployment import (
     AVAILABLE,
     AWAITING,
     CONFIGURED,
@@ -44,7 +42,10 @@ from llmao.model_status import (
     STALLED,
     UNAVAILABLE,
     UNHEALTHY,
+    Deployment,
 )
+from llmao.fleet import ORPHAN_PASSES, Fleet, remove_refusal
+from llmao.intent import Approval, provider_intent
 from llmao.models import load_models
 from llmao.provisioning import ConfigFetch
 from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments
@@ -67,7 +68,7 @@ def _app():
     return pages
 
 
-def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> FleetDeployment:
+def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> Deployment:
     srv = _deployment(
         _intent(
             model_name=name,
@@ -270,7 +271,7 @@ def test_non_admin_rows_have_no_admin_fields():
 def test_awaiting_row_shows_the_last_probe():
     pages = _app()
 
-    def fresh(host: str, port: int) -> FleetDeployment:
+    def fresh(host: str, port: int) -> Deployment:
         return _deployment(
             _intent(model_name="qwen", name="qwen", host=host, listen_port=port, hf_model="org/model", public_port=port)
         )
@@ -935,7 +936,7 @@ def test_an_unlisted_host_never_reached_gets_the_sentence_once_the_grace_is_out(
 
 
 def test_a_rental_that_rejects_our_key_is_work_needed_with_the_fix_named():
-    from llmao.model_status import FOREIGN, REJECTED
+    from llmao.deployment import FOREIGN, REJECTED
 
     pages = _app()
     srv = _server("gemma", host="203.0.113.109", ok=True)

@@ -15,7 +15,7 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""FleetDeployment: our rentals (fleet.hosts) and providers (config.yaml providers)."""
+"""Deployment: our rentals (fleet.hosts) and providers (config.yaml providers)."""
 
 import re
 

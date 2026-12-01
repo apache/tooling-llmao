@@ -2,7 +2,7 @@
 
 What llmao believes about one vLLM server on one of our GPU rentals, how
 that belief changes, and what each belief makes llmao do. This is the
-state machine as the code runs it today (`llmao/model_status.py`,
+state machine as the code runs it today (`llmao/deployment.py`,
 `llmao/fleet.py`, `llmao/proxy/deployments.py`, `pages.py`), not the
 reconcile design; where the two differ, `docs/fleet-reconcile-design.md`
 says what is planned.
@@ -10,7 +10,7 @@ says what is planned.
 One server is one row of `fleet.hosts` (or one approved model on an
 unknown rental): a host, a listen port, a model. Its lifecycle is a name
 recomputed on every probe pass from a handful of stored observations.
-There is no transition table in the code; `FleetDeployment.lifecycle`
+There is no transition table in the code; `Deployment.lifecycle`
 is a pure function of the observations and the clock, and the diagram
 below is what that function implies.
 
@@ -128,7 +128,7 @@ reachable only from Awaiting, before anything has answered.
 The loading start matters more than the diagram can show: the same observation
 names a different state depending on whether loading has started
 (`config_served_at` or `first_reached_at`). The decision order in
-`FleetDeployment.lifecycle` is:
+`Deployment.lifecycle` is:
 
 1. `/health` passed: Rejected if the key was refused (Foreign if also
    unlisted past the passes), else **Healthy**. Always, including the
@@ -195,7 +195,7 @@ it re-requests config and reads Loading.
 Skew is reserved for a genuine disagreement between sources. "vLLM is not
 up yet, so there is no LiteLLM deployment" is Loading, not skew. The
 lifecycle emits these six badges and nothing else (`SKEW_PHRASE` in
-`model_status.py`):
+`deployment.py`):
 
 | Badge | Means | Clears when |
 |---|---|---|
@@ -272,11 +272,11 @@ reconcile migration.
 
 ## Where to read the code
 
-- `llmao/model_status.py`: the state names and the roll-up (`model_status`).
-- `llmao/fleet.py`: the lifecycle rules and staleness
-  (`FleetDeployment.lifecycle`, the two signals, `counted`, `badges`),
-  `FleetDeployment.record_probe` (the counters and the transition log
-  lines), `Fleet.probe_all` (when `/v1/models` is asked),
+- `llmao/deployment.py`: the state names; the `Deployment` with the
+  lifecycle rules and staleness (`lifecycle`, the two signals, `counted`,
+  `badges`) and `record_probe` (the counters and the transition log
+  lines); the roll-up (`model_status`).
+- `llmao/fleet.py`: `Fleet.probe_all` (when `/v1/models` is asked),
   `Fleet.place_servers` and `apply_rentals` (listed, unlisted, the public
   port), `update_config_fetches` (the loading start), `discover_rentals` (a
   rental nobody intends, never added on sight), `add_refusal` and
@@ -285,5 +285,5 @@ reconcile migration.
   delete after each pass).
 - `pages.py`: `_deployment_reason`, `attention_items`,
   `_needs_attention` (what an admin sees for each state).
-- `tests/test_model_status.py` and `tests/test_fleet_health.py`: one
+- `tests/test_deployment.py` and `tests/test_fleet_health.py`: one
   test per arrow above, more or less.

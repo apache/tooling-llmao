@@ -207,7 +207,7 @@ log files and the fleet.
    deployment's identity is its listen URL plus model name
    (`DeploymentKey`), stamped into the LiteLLM row as
    `model_info.llmao_key`; pages and log lines name it by
-   `FleetDeployment.label`: the model, then where it runs ("qwen3-8b on
+   `Deployment.label`: the model, then where it runs ("qwen3-8b on
    Vast 53865410:8001", the listen port, since one host can run several
    servers; "grok-4 at xAI"), with the public port only where it
    differs. The green badge means Healthy **and** LiteLLM has that
@@ -312,7 +312,7 @@ for how a change reaches history.
 | `llmao/proxy/deployments.py` | `DeploymentManager`: what LiteLLM has, and the only writes that change it | `docs/fleet-reconcile-design.md` |
 | `llmao/fleet.py`, `llmao/intent.py`, `llmao/reconcile.py` | the live fleet, what we intend to serve, and the pure joins between intent, rentals and LiteLLM | `docs/fleet-reconcile-design.md` |
 | `llmao/provisioning.py`, `llmao/vllm_client.py`, `llmao/vast_client.py`, `llmao/runpod_client.py`, `llmao/rental.py` | the rental's config at boot; what we read from a vLLM process; what each provider reports about our rentals | `docs/rental-protocol.md` |
-| `llmao/model_status.py` | the lifecycle verdicts and the model roll-up, as pure functions of a snapshot | `docs/rental-lifecycle.md` |
+| `llmao/deployment.py` | one intended deployment and what has been observed of it: the rules (lifecycle, signals, badges) and the model roll-up | `docs/rental-lifecycle.md` |
 | `llmao/models.py` | `models.yaml` | |
 | `llmao/sampler.py`, `llmao/capacity.py`, `llmao/planning.py` | reading `/metrics`; capacity values, demand values, the rollup and the pruner; what the values say, for the page | `docs/capacity-design.md` |
 | `llmao/prompt_log.py`, `litellm_hooks.py`, `bin/llmao-prompt-log` | the record, the day files and the rollup of a day; the hooks LiteLLM loads; the tool the runner spawns | `docs/prompt-logging-design.md` |
@@ -501,18 +501,21 @@ holds the fleet state the runners and pages read. `LiteLLMBackend` takes
 the same `Fleet`; it and its `DeploymentManager`
 (`llmao/proxy/deployments.py`, which adds and deletes deployments and
 confirms every write by re-reading `/model/info`) are the only things
-that write deployments to LiteLLM. The lifecycle and skew rules are
-methods of `FleetDeployment` reading its own stored observations at a
-given clock (`lifecycle`, `vllm_signal`, `litellm_signal`, `counted`,
-`badges`), with the four thresholds handed in at construction;
-`model_status.py` holds the state names and the roll-up of one model's
-deployments.
+that write deployments to LiteLLM. `Deployment` (`llmao/deployment.py`)
+is one intended deployment and what has been observed of it; the
+lifecycle and skew rules are its methods, reading its own stored
+observations at a given clock (`lifecycle`, `vllm_signal`,
+`litellm_signal`, `counted`, `badges`), with the four thresholds handed
+in at construction. The same module holds the state names and the
+roll-up of one model's deployments (`model_status`). `fleet.py` builds
+the deployments and runs the observers; `deployment.py` imports nothing
+of it.
 
 ```mermaid
 classDiagram
   class Fleet {
     +servers: the self-hosted deployments
-    +deployments: list~FleetDeployment~
+    +deployments: list~Deployment~
     +models: models.yaml rows
     +provisioning: ProvisioningRecord
     +approvals: dict~host, Approval~
@@ -527,7 +530,7 @@ classDiagram
     +approve_models()
     +model_rollup()
   }
-  class FleetDeployment {
+  class Deployment {
     +model_name, name, served_name
     +self_hosted
     +provider, litellm_model
@@ -599,16 +602,16 @@ classDiagram
   }
   class ModelStatus
 
-  Fleet "1" *-- "0..n" FleetDeployment : deployments
+  Fleet "1" *-- "0..n" Deployment : deployments
   Fleet "1" *-- "0..n" Approval : approvals
-  FleetDeployment "1" o-- "1" IntendedDeployment : intent
-  FleetDeployment "1" o-- "0..1" Rental : placed on
-  FleetDeployment "1" o-- "0..1" VllmProbe : last probe
+  Deployment "1" o-- "1" IntendedDeployment : intent
+  Deployment "1" o-- "0..1" Rental : placed on
+  Deployment "1" o-- "0..1" VllmProbe : last probe
   Fleet "1" -- "1" LiteLLMBackend : held by
   LiteLLMBackend "1" *-- "1" DeploymentManager : deployments
   DeploymentManager ..> LiteLLMDeployments : fetch_deployments()
   Fleet ..> LiteLLMDeployments : update_litellm_deployments()
-  FleetDeployment ..> ModelStatus : model_status()
+  Deployment ..> ModelStatus : model_status()
 ```
 
 The capacity side has its own small set, all in `llmao/capacity.py` and

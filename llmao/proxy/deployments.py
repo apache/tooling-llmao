@@ -40,8 +40,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+from llmao.deployment import FOREIGN, HEALTHY, REJECTED, STALLED, UNHEALTHY
 from llmao.intent import provider_api_key
-from llmao.model_status import FOREIGN, HEALTHY, REJECTED, STALLED, UNHEALTHY
 from llmao.proxy.errors import BackendUnavailableError
 from llmao.reconcile import DeploymentKey, deployment_key, norm_base
 

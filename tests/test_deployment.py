@@ -19,9 +19,7 @@
 
 from types import SimpleNamespace
 
-from llmao.fleet import FleetDeployment
-from llmao.intent import provider_intent
-from llmao.model_status import (
+from llmao.deployment import (
     AVAILABLE,
     AWAITING,
     CONFIGURED,
@@ -38,8 +36,10 @@ from llmao.model_status import (
     STALLED,
     UNAVAILABLE,
     UNHEALTHY,
+    Deployment,
     model_status,
 )
+from llmao.intent import provider_intent
 from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMHealth
 from llmao.vllm_client import VllmProbe
 from tests.test_fleet_health import _intent
@@ -60,7 +60,7 @@ _COUNTERS |= {"rejected_passes", "unlisted", "kv_cache_tokens"}
 
 
 def _observed(
-    dep: FleetDeployment,
+    dep: Deployment,
     *,
     probe_ok=None,
     reached=None,
@@ -71,7 +71,7 @@ def _observed(
     litellm_health_at=None,
     context_window=None,
     **counters,
-) -> FleetDeployment:
+) -> Deployment:
     """The observations a test names, put where the runners put them.
 
     ``probe_ok``, ``reached`` and ``vllm_probed_at`` make the last probe
@@ -100,7 +100,7 @@ def _observed(
     return dep
 
 
-def _self(**kw) -> FleetDeployment:
+def _self(**kw) -> Deployment:
     """One of our rentals' deployments, healthy and in LiteLLM unless the test says otherwise."""
     base = dict(
         config_served_at=NOW - 10,
@@ -115,13 +115,13 @@ def _self(**kw) -> FleetDeployment:
         kv_cache_tokens=40960 * 4,
     )
     base.update(kw)
-    return _observed(FleetDeployment(_intent(model_name=MODEL), **vars(CFG)), **base)
+    return _observed(Deployment(_intent(model_name=MODEL), **vars(CFG)), **base)
 
 
-def _commercial(**kw) -> FleetDeployment:
+def _commercial(**kw) -> Deployment:
     """A provider line's deployment, with nothing observed unless the test says otherwise."""
     intent = provider_intent("example", MODEL, f"example/{MODEL}", "https://api.example/v1")
-    return _observed(FleetDeployment(intent, **vars(CFG)), **kw)
+    return _observed(Deployment(intent, **vars(CFG)), **kw)
 
 
 def test_fleet_fixture_rollup_is_degraded():
@@ -340,7 +340,7 @@ def test_a_reached_probe_starts_loading_without_a_config_fetch():
 
 
 def test_a_refused_key_is_rejected_until_unlisted_and_the_passes_run():
-    from llmao.model_status import FOREIGN, REJECTED, REJECTED_PASSES
+    from llmao.deployment import FOREIGN, REJECTED, REJECTED_PASSES
 
     def lifecycle(**kw):
         return _self(probe_ok=True, key_rejected=True, **kw).lifecycle(NOW)
@@ -354,7 +354,7 @@ def test_a_refused_key_is_rejected_until_unlisted_and_the_passes_run():
 
 
 def test_rejected_counts_as_down_and_foreign_does_not():
-    from llmao.model_status import FOREIGN, REJECTED
+    from llmao.deployment import FOREIGN, REJECTED
 
     healthy = _self()
     rejected = _self(probe_ok=True, key_rejected=True, in_litellm=False)

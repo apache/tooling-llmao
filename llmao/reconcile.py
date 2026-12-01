@@ -17,9 +17,9 @@
 
 """Fleet reconciliation: the pure part. See docs/fleet-reconcile-design.md.
 
-Today this holds the deployment key. The snapshots, the record and
-``reconcile()`` arrive here as the design is worked through, and
-``model_status.py`` is absorbed then.
+Today this holds the deployment key. The join and the plan
+(``reconcile()``) arrive here as the design is worked through; the
+deployment itself and its rules live in ``llmao/deployment.py``.
 
 Pure: nothing here does I/O, and nothing here imports ``llmao.fleet``.
 """
@@ -41,7 +41,7 @@ def normalize_peer_ip(addr: str | None) -> str:
 def norm_base(url: object) -> str:
     """The canonical form of a base URL.
 
-    The same deployment turns up with a trailing ``/v1`` (``FleetDeployment.api_base``,
+    The same deployment turns up with a trailing ``/v1`` (``Deployment.api_base``,
     and the ``litellm_params.api_base`` copied from it) and without it
     (``asf_api_base``, routes pushed before the suffix), with and without a
     trailing slash, and with the host in whatever case the hand that typed it

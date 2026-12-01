@@ -85,7 +85,7 @@ class MetricsSampler:
         self._down: set[str] = set()
 
     def targets(self) -> list[tuple[Any, str, str, str]]:
-        """(FleetDeployment, server, model_name, root URL) for each self-hosted server with an address.
+        """(Deployment, server, model_name, root URL) for each self-hosted server with an address.
 
         A server is host:listen port, as everywhere else in llmao. The root
         is its public address, the one LiteLLM uses.

@@ -21,9 +21,9 @@ import asyncio
 
 from box import Box
 
+from llmao.deployment import AWAITING, HEALTHY, SKEW_DUPLICATED, UNHEALTHY
 from llmao.fleet import ORPHAN_PASSES, Fleet
 from llmao.intent import provider_intent
-from llmao.model_status import AWAITING, HEALTHY, SKEW_DUPLICATED, UNHEALTHY
 from llmao.proxy.deployments import ORDER_SELF_HOSTED, ORDER_SPEND, DeploymentManager, deployments_from_model_info
 from llmao.reconcile import DeploymentKey
 from tests.fake_transport import FakeTransport
@@ -619,7 +619,7 @@ def test_an_unknown_address_keeps_its_last_litellm_health():
 
 def test_sync_selfhost_drops_a_rental_that_rejects_our_key():
     """The first 401 deletes: every request through the deployment would fail."""
-    from llmao.model_status import REJECTED
+    from llmao.deployment import REJECTED
 
     s = _server()
     s.state = REJECTED

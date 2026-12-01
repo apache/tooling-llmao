@@ -43,7 +43,7 @@ from box import Box
 
 from llmao import access_requests as _access
 from llmao import fmt
-from llmao.fleet import ACCESS_GROUP_SELF_HOSTED
+from llmao.deployment import ACCESS_GROUP_SELF_HOSTED
 from llmao.proxy.deployments import DeploymentManager
 from llmao.proxy.errors import BackendUnavailableError
 from llmao.token_window import RollingAllowance
