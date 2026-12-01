@@ -506,8 +506,11 @@ def test_provider_spend_tells_one_provider_from_another_by_their_model_string():
 
 
 def test_with_no_provider_configured_there_is_no_spend_to_read():
-    calls = []
+    """The fixture's fleet has no provider line (claude-opus-5 is bought in through none of ours), so LiteLLM is not asked."""
+
+    async def never(*_args, **_kwargs):
+        raise AssertionError("provider_spend asked LiteLLM with no provider configured")
+
     b = _usage([])
-    b._transport = type("T", (), {"request": lambda *a, **k: calls.append(a)})()
+    b._transport = type("T", (), {"request": staticmethod(never)})()
     assert asyncio.run(b.provider_spend(30)) == []
-    assert calls == []
