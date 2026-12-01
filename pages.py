@@ -2161,7 +2161,7 @@ async def admin_tiers(result):
 
 
 @APP.post("/do-set-tier")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 async def do_set_tier():
     """Change one tier.
 
@@ -2245,7 +2245,7 @@ async def do_request_key():
 
 
 @APP.post("/do-decide-request")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 async def do_decide_request():
     """Approve, adjust or deny.
 
@@ -2418,7 +2418,7 @@ async def do_create_other_key():
 
 
 @APP.post("/do-restrict-project")
-@asfquart.auth.require
+@asfquart.auth.require(LlmaoRequirements.site_admin)
 async def do_restrict_project():
     """A site admin puts a pretend project back to our own rentals only."""
     form = await quart.request.form
