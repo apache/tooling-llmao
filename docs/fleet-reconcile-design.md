@@ -452,6 +452,43 @@ still recomputed from the counters on every read.
    `LiteLLMHealth` as the observation; `LiteLLMHealth.error` is added
    from the `/health` body.
 
+**Parked for Phase B's design (2026-12-01): evidence, not conclusions.**
+Today the deployment is a blackboard that the six observation sources
+above (every source but the intent) write to on their own clocks: the
+config fetch record is copied in as the loading start; the listings
+runner writes the address, the public port, the rental and the unlisted
+count; the probe loop writes the probe and a dozen counters; the LiteLLM
+manager writes the rows from one read and the health from the other,
+and the last error; the sampler writes the KV cache size. Every reader
+then has to know
+which writes have landed, which is where the `is None` guards, the
+"None until placed" comments and the "last value stands" rules come
+from, and the ordering between the runners is managed by hand (the
+first pass waits for the first listing read, `ready`, `rentals_read`).
+
+The proposal: a `VllmProbe` is evidence, stamped with when and the URL
+it dialed; the counters are conclusions, mutated piecemeal. Invert
+that. The deployment keeps the latest piece of evidence from each
+source, each already a frozen record or nearly one (`VllmProbe`, the
+`Rental` from a listing, the sampler's `Sample`, `ConfigFetch`,
+`LiteLLMDeployments` with its read time, `LiteLLMHealth`), plus the
+one folded `History` for the facts that outlive a single record (the
+served window from the last `/v1/models` answer that carried one). The
+conclusions are read off the evidence, and the "last value stands"
+rules live in the fold, written once, instead of inside `apply_rentals`
+and `record_probe`. In particular `api_base` becomes the URL of the
+last probe that answered: None until something has answered there, and
+LiteLLM is registered at an address seen to work, not one the listing
+says should. The None checks do not vanish; they move to one place and
+say which source has not spoken yet, which is the point.
+
+Open, for when step 6 is designed: the listing must still come before
+the probe (the probe needs an address to dial), so the stages may want
+serializing explicitly, listing then health probes, through
+`create_task()` or an `Event` per stage, in place of the wait-and-hope
+handshake; and whether a pass with no placement that records a
+no-address probe starts the grace clock too early. Not for Phase A.
+
 ### After this step
 
 `reconcile.py` gains the join and the plan: `Unintended` becomes its
