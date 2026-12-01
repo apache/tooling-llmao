@@ -28,8 +28,10 @@ from box import Box
 
 from llmao.capacity import HOUR_S, HourlyRollup
 from llmao.fleet import Fleet, FleetDeployment
+from llmao.intent import provider_intent
 from llmao.sampler import MetricsSampler, sample_interval
 from llmao.vllm_client import parse_kv_cache_tokens, parse_metrics
+from tests.test_fleet_health import _intent
 
 # As vLLM 0.27 writes it, trimmed.
 METRICS = "\n".join(
@@ -96,23 +98,13 @@ def test_the_old_name_still_works_with_a_warning(caplog):
 
 
 def _server(host, *, public_port=8001):
-    return FleetDeployment(
-        model_name="qwen3-8b",
-        name="qwen3-8b",
-        self_hosted=True,
-        host=host,
-        listen_port=8001,
-        hf_model="Qwen/Qwen3-8B",
-        api_key="sk-x",
-        args=[],
-        public_port=public_port,
-    )
+    return FleetDeployment(_intent(model_name="qwen3-8b", host=host, hf_model="Qwen/Qwen3-8B", public_port=public_port))
 
 
 def test_each_server_is_named_by_host_and_listen_port():
     reachable = _server("203.0.113.10", public_port=22018)
     fleet = Fleet(None, [reachable, _server("198.51.100.8", public_port=None)])
-    fleet.deployments.append(FleetDeployment(model_name="grok-4", name="grok-4", self_hosted=False))
+    fleet.deployments.append(FleetDeployment(provider_intent("xai", "grok-4", "xai/grok-4", "https://api.x.ai/v1")))
     sampler = MetricsSampler(fleet, HourlyRollup(15), interval_s=15)
     # Read at the public port; named by the listen port. No address, no reading.
     assert sampler.targets() == [(reachable, "203.0.113.10:8001", "qwen3-8b", "http://203.0.113.10:22018")]

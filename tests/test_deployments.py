@@ -469,7 +469,7 @@ ACCOUNTS = Box(
 
 
 def _bought(*pds):
-    deps = [FleetDeployment.from_intended(pd) for pd in pds]
+    deps = [FleetDeployment(pd) for pd in pds]
     models = {pd.model_name: Box(model_name=pd.model_name, model_info=Box()) for pd in pds}
     return Fleet(ACCOUNTS, deps, models=models), deps
 

@@ -34,19 +34,19 @@ from llmao.rental import ProviderRentals, Rental, match_rental
 from llmao.runpod_client import fetch_hardware, rentals_from_pods
 from llmao.sampler import MetricsSampler
 from llmao.vast_client import VAST_CONSOLE_URL, rentals_from_body
+from tests.test_fleet_health import _intent
 
 
 def _server(host, port=8001, *, public_port=None):
     return FleetDeployment(
-        model_name="qwen3-8b",
-        name=f"qwen3-8b-{port}",
-        self_hosted=True,
-        host=host,
-        listen_port=port,
-        hf_model="Qwen/Qwen3-8B",
-        api_key="sk-x",
-        args=[],
-        public_port=public_port,
+        _intent(
+            model_name="qwen3-8b",
+            name=f"qwen3-8b-{port}",
+            host=host,
+            listen_port=port,
+            hf_model="Qwen/Qwen3-8B",
+            public_port=public_port,
+        )
     )
 
 

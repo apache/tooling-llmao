@@ -72,7 +72,7 @@ from llmao.model_status import (
 )
 from llmao.models import VllmRecipe, validate_models, warn_deprecated
 from llmao.provisioning import ConfigFetch, ProvisioningRecord
-from llmao.reconcile import DeploymentKey, deployment_key, norm_base, normalize_peer_ip
+from llmao.reconcile import DeploymentKey, norm_base, normalize_peer_ip
 from llmao.rental import ProviderRentals, Rental, match_rental
 from llmao.runpod_client import fetch_hardware, fetch_pods, rentals_from_pods
 from llmao.vast_client import fetch_instances, rentals_from_body
@@ -299,74 +299,26 @@ class FleetDeployment:
     are derived from those reads.
     """
 
-    def __init__(
-        self,
-        *,
-        model_name: str,
-        name: str,
-        self_hosted: bool,
-        api_base: str | None = None,
-        provider: str | None = None,
-        litellm_model: str | None = None,
-        host: str | None = None,
-        listen_port: int | None = None,
-        hf_model: str | None = None,
-        api_key: str | None = None,
-        args: list[str] | None = None,
-        gpu_memory_utilization: float | None = None,
-        max_model_len: int | None = None,
-        vram_gb: float | None = None,
-        disk_gb: float | None = None,
-        public_port: int | None = None,
-        served_name: str | None = None,
-        kv_bytes_per_token: int | None = None,
-    ):
-        self.model_name = model_name
-        self.name = name
-        self.self_hosted = self_hosted
-        # A provider deployment's base, account (config.yaml providers.<name>)
-        # and the provider's model, as LiteLLM names it. None on our rentals,
-        # whose base is derived from where the server is dialed (api_base).
-        self._api_base = api_base
-        self.provider = provider
-        self.litellm_model = litellm_model
-        # --- One of our rentals: the vLLM process, from its intent. None on a provider's. ---
-        # What vLLM answers to (--served-model-name), and so what LiteLLM must
-        # ask for. Not `name`, which only labels this server.
-        self.served_name = served_name or model_name
-        # KV cache per token of context, from the model's architecture. With
-        # max_model_len it is memory the rental needs before serving anything;
-        # sent so the rental's fit check can count it. None: not declared.
-        self.kv_bytes_per_token = kv_bytes_per_token
-        # The server's name: its fleet.hosts key, what the rental sends as its
-        # host, what the bearer is minted from. A provider's id for the
-        # machine (a Vast instance id, a RunPod pod id), or an address for
-        # a legacy or local rental; llmao does not care which.
-        self.host = host
+    def __init__(self, intent: IntendedDeployment):
+        # What config.yaml and models.yaml call for (llmao/intent.py): the
+        # identity, the recipe and the bearer of one of our rentals, or a
+        # provider's base and model string. Everything configured is read
+        # off it, through the properties below; everything else here is
+        # observed.
+        self.intent = intent
+        # --- One of our rentals: the vLLM process. Unset on a provider's. ---
         # Where it is dialed, or None while unknown. A name that is an IP
         # literal is its own address; any other name has none until the
         # provider's listing places the server on a Rental with an address
         # (apply_rentals). Never the name: a pod id is not dialable.
+        host = intent.host
         self.address: str | None = host if host and _is_ip_literal(host) else None
-        self.listen_port = listen_port and int(listen_port)
         # The port this server is dialed on: from the listing of the
         # provider that places it (Vast's HostPort, RunPod's live port map),
         # applied on every lifecycle pass. None until a listing names the
         # rental, unless a deprecated fourth host-row element seeds it, or the
-        # fleet is local and public is listen.
-        self.public_port = int(public_port) if public_port is not None else None
-        self.hf_model = hf_model
-        self.api_key = api_key
-        self.args = args or []
-        self.gpu_memory_utilization = gpu_memory_utilization
-        self.max_model_len = max_model_len
-        # Declared requirements, served to the rental so it can refuse before
-        # pulling tens of GB of weights. NOT host capacity -- that is
-        # discovered on the rental from nvidia-smi, because a hand-typed figure
-        # is wrong the first time a provider supplies a different card than
-        # was ordered.
-        self.vram_gb = vram_gb
-        self.disk_gb = disk_gb
+        # fleet is local and public is listen (Fleet.from_cfg).
+        self.public_port: int | None = intent.public_port
         # Observed from the rental, not configured. None until read: the KV
         # cache size by the sampler from /metrics, the served window (and
         # observed_at) by the fleet from /v1/models once SERVING.
@@ -434,37 +386,55 @@ class FleetDeployment:
         self.litellm_error = ""
         self.litellm_error_at: float | None = None
 
-    @classmethod
-    def from_intended(cls, intended: IntendedDeployment) -> FleetDeployment:
-        """The deployment one intent calls for. One of ours has no public port yet: a listing supplies it."""
-        if not intended.self_hosted:
-            return cls(
-                model_name=intended.model_name,
-                name=intended.name,
-                self_hosted=False,
-                api_base=intended.api_base,
-                provider=intended.provider,
-                litellm_model=intended.litellm_model,
-            )
-        recipe = intended.recipe
-        return cls(
-            model_name=intended.model_name,
-            name=intended.name,
-            self_hosted=True,
-            host=intended.host,
-            listen_port=intended.listen_port,
-            hf_model=recipe.hf_model,
-            # Minted with the intent (intent.vllm_api_key): what the rental runs
-            # with, what /v1/models is asked with, what LiteLLM registers.
-            api_key=intended.api_key,
-            args=list(recipe.args),
-            gpu_memory_utilization=recipe.gpu_memory_utilization,
-            max_model_len=recipe.max_model_len,
-            vram_gb=recipe.vram_gb,
-            disk_gb=recipe.disk_gb,
-            served_name=recipe.served_name,
-            kv_bytes_per_token=recipe.kv_bytes_per_token,
-        )
+    # --- What the intent says. ---
+
+    @property
+    def self_hosted(self) -> bool:
+        """One of our rentals (an intent with a recipe), as against a provider line."""
+        return self.intent.self_hosted
+
+    @property
+    def model_name(self) -> str:
+        return self.intent.model_name
+
+    @property
+    def name(self) -> str:
+        return self.intent.name
+
+    @property
+    def host(self) -> str | None:
+        """The server's name: its fleet.hosts key, what the rental sends as its host, what the bearer
+        is minted from. A provider's id for the machine (a Vast instance id, a RunPod pod id), or an
+        address for a legacy or local rental; llmao does not care which. None on a provider's."""
+        return self.intent.host
+
+    @property
+    def listen_port(self) -> int | None:
+        return self.intent.listen_port
+
+    @property
+    def api_key(self) -> str:
+        """The bearer minted with the intent: what the rental runs with, what /v1/models is asked
+        with, what LiteLLM registers. Empty on a provider's."""
+        return self.intent.api_key
+
+    @property
+    def max_model_len(self) -> int | None:
+        """The serving length the recipe asks for; what vLLM reports is observed_max_model_len."""
+        recipe = self.intent.recipe
+        return recipe and recipe.max_model_len
+
+    @property
+    def provider(self) -> str | None:
+        """A provider deployment's account (config.yaml providers.<name>); None on our rentals."""
+        return self.intent.provider
+
+    @property
+    def litellm_model(self) -> str | None:
+        """The provider's model, as LiteLLM names it; None on our rentals."""
+        return self.intent.litellm_model
+
+    # --- What the probes said. ---
 
     @property
     def last_probe_ok(self) -> bool | None:
@@ -507,10 +477,8 @@ class FleetDeployment:
     @property
     def key(self) -> DeploymentKey:
         """The deployment's identity everywhere: the server's listen URL (never the public port), or the
-        provider's base, plus our model name."""
-        if self.self_hosted:
-            return deployment_key(self.model_name, host=self.host, listen_port=self.listen_port)
-        return deployment_key(self.model_name, api_base=self._api_base)
+        provider's base, plus our model name. The intent minted it."""
+        return self.intent.key
 
     @property
     def label(self) -> str:
@@ -547,7 +515,7 @@ class FleetDeployment:
     def api_base(self) -> str | None:
         """Where LiteLLM dials it: the server's root plus /v1 (None until placed), or the provider's base."""
         if not self.self_hosted:
-            return self._api_base
+            return self.intent.api_base
         root = self.root_url
         return root and f"{root}/v1"
 
@@ -914,11 +882,12 @@ class Fleet:
         local = not gpu_host_api_key(cfg, "vast")
         deployments: list[FleetDeployment] = []
         for intended in intended_deployments(cfg, models):
-            dep = FleetDeployment.from_intended(intended)
+            dep = FleetDeployment(intended)
             if intended.self_hosted and intended.public_port is not None:
                 # Deprecated: the listing supplies the public port now.
-                # The value seeds it until the rental is placed; it is not
-                # refused, so a stale row never stops llmao.
+                # The value seeds it (the deployment took it from the intent)
+                # until the rental is placed; it is not refused, so a stale
+                # row never stops llmao.
                 index = sum(1 for d in deployments if d.self_hosted and d.host == dep.host)
                 _LOGGER.warning(
                     "fleet.hosts.%s[%s]: the fourth element (public port %s) is deprecated; "
@@ -927,7 +896,6 @@ class Fleet:
                     index,
                     intended.public_port,
                 )
-                dep.public_port = intended.public_port
             elif intended.self_hosted and local:
                 dep.public_port = dep.listen_port
             deployments.append(dep)
@@ -1032,7 +1000,7 @@ class Fleet:
                 self._add_server(intended)
 
     def _add_server(self, intended: IntendedDeployment) -> FleetDeployment:
-        dep = FleetDeployment.from_intended(intended)
+        dep = FleetDeployment(intended)
         self.deployments.append(dep)
         return dep
 

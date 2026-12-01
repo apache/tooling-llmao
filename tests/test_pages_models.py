@@ -52,7 +52,7 @@ from llmao.reconcile import deployment_key
 from llmao.rental import ProviderRentals, Rental
 from llmao.vllm_client import VllmProbe
 from tests.test_fleet import EXAMPLE
-from tests.test_fleet_health import _health, _record, _registered
+from tests.test_fleet_health import _health, _intent, _record, _registered
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -69,17 +69,16 @@ def _app():
 
 def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: bool = True) -> FleetDeployment:
     srv = FleetDeployment(
-        model_name=name,
-        name=name,
-        self_hosted=True,
-        host=host,
-        listen_port=port,
-        hf_model="org/model",
-        api_key="sk-x",
-        args=[],
-        public_port=port,
+        _intent(
+            model_name=name,
+            name=name,
+            host=host,
+            listen_port=port,
+            hf_model="org/model",
+            public_port=port,
+            max_model_len=40960,
+        )
     )
-    srv.max_model_len = 40960
     srv.observed_max_model_len = 40960
     srv.kv_cache_tokens = 40960 * 4
     srv.config_served_at = time.time() - 100
@@ -168,7 +167,7 @@ def test_unavailable_self_hosted_has_no_concurrency():
 
 def test_commercial_is_external_and_has_no_concurrency():
     pages = _app()
-    dep = FleetDeployment.from_intended(provider_intent("example", "claude", "anthropic/claude", "https://api.example"))
+    dep = FleetDeployment(provider_intent("example", "claude", "anthropic/claude", "https://api.example"))
     _registered(dep)
     _health(dep, True)
     cfg = Box(
@@ -240,17 +239,16 @@ def test_admin_rows_carry_their_models_deployments_and_summary():
     down = _server("gemma", host="203.0.113.102", port=8002, ok=False)
     # A fresh rental that has fetched config but not been probed: Loading.
     loading = FleetDeployment(
-        model_name="qwen",
-        name="qwen",
-        self_hosted=True,
-        host="203.0.113.103",
-        listen_port=8003,
-        hf_model="org/model",
-        api_key="sk-x",
-        args=[],
-        public_port=8003,
+        _intent(
+            model_name="qwen",
+            name="qwen",
+            host="203.0.113.103",
+            listen_port=8003,
+            hf_model="org/model",
+            public_port=8003,
+            max_model_len=8192,
+        )
     )
-    loading.max_model_len = 8192
     loading.config_served_at = time.time() - 10
     fleet = _fleet(healthy, down, loading)
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma"), _catalog("qwen")], admin=True)
@@ -275,15 +273,7 @@ def test_awaiting_row_shows_the_last_probe():
 
     def fresh(host: str, port: int) -> FleetDeployment:
         return FleetDeployment(
-            model_name="qwen",
-            name="qwen",
-            self_hosted=True,
-            host=host,
-            listen_port=port,
-            hf_model="org/model",
-            api_key="sk-x",
-            args=[],
-            public_port=port,
+            _intent(model_name="qwen", name="qwen", host=host, listen_port=port, hf_model="org/model", public_port=port)
         )
 
     refused = fresh("203.0.113.104", 8001)
@@ -504,8 +494,7 @@ def test_remove_refusal_gate():
     assert remove_refusal(absent.deployments[0]) == "not in LiteLLM"
 
     # a commercial row is never manually removed.
-    commercial = _fleet(_server("gemma"))
-    commercial.deployments[0].self_hosted = False
+    commercial = _fleet(FleetDeployment(provider_intent("example", "gemma", "example/gemma", "https://api.example")))
     assert remove_refusal(commercial.deployments[0]) == "not a self-hosted deployment"
 
 
@@ -667,15 +656,14 @@ def test_diagnostics_say_a_failed_litellm_check_plainly():
 def test_awaiting_row_has_no_diagnostics_line():
     pages = _app()
     quiet = FleetDeployment(
-        model_name="qwen",
-        name="qwen",
-        self_hosted=True,
-        host="203.0.113.106",
-        listen_port=8001,
-        hf_model="org/model",
-        api_key="sk-x",
-        args=[],
-        public_port=8001,
+        _intent(
+            model_name="qwen",
+            name="qwen",
+            host="203.0.113.106",
+            listen_port=8001,
+            hf_model="org/model",
+            public_port=8001,
+        )
     )
     fleet = _fleet(quiet)
     fleet.deployments[0].litellm = ()
@@ -714,9 +702,7 @@ def test_mixed_card_and_unavailable_card():
     pages = _app()
     rental = _server("gemma")
     fleet = _fleet(rental)
-    commercial = FleetDeployment.from_intended(
-        provider_intent("example", "gemma", "example/gemma", "https://api.example")
-    )
+    commercial = FleetDeployment(provider_intent("example", "gemma", "example/gemma", "https://api.example"))
     fleet.deployments.append(commercial)
     rows = pages.model_catalog_rows(fleet, [_catalog("gemma"), _catalog("missing")])
     out = _render(rows)

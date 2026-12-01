@@ -720,5 +720,5 @@ def test_a_deployment_is_named_by_its_model_and_its_rental():
     fleet.apply_rentals(ProviderRentals("Vast", {rental.id: rental}))
     assert named.label == "qwen3-8b on Vast 53865410:8001"
     assert sorted(d.label for d in fleet.deployments) == sorted([named.label, legacy.label])
-    bought = FleetDeployment.from_intended(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"))
+    bought = FleetDeployment(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"))
     assert bought.label == "grok-4 at xAI"

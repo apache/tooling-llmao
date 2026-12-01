@@ -27,6 +27,7 @@ from llmao.fleet import (
     FleetDeployment,
     add_refusal,
 )
+from llmao.intent import HOSTS, IntendedDeployment
 from llmao.model_status import (
     AVAILABLE,
     AWAITING,
@@ -43,9 +44,10 @@ from llmao.model_status import (
     UNAVAILABLE,
     UNHEALTHY,
 )
+from llmao.models import VllmRecipe
 from llmao.provisioning import FETCH_CAP, ConfigFetch, ProvisioningRecord
 from llmao.proxy.deployments import DeploymentManager, LiteLLMDeployment, LiteLLMHealth
-from llmao.reconcile import norm_base
+from llmao.reconcile import deployment_key, norm_base
 from llmao.vllm_client import VllmProbe, fetch_served_models, parse_max_model_len
 from tests.fake_http import StreamsViaGet
 from tests.fake_transport import FakeTransport
@@ -63,20 +65,33 @@ class _Resp:
         return self._body
 
 
-def _server(**kwargs):
-    defaults = dict(
-        self_hosted=True,
-        model_name="gemma4-26b",
-        name="gemma4-26b",
-        host="203.0.113.101",
-        listen_port=8001,
-        hf_model="google/gemma",
-        api_key="sk-x",
-        args=[],
-        public_port=8001,
+def _intent(
+    *,
+    model_name="gemma4-26b",
+    name=None,
+    host="203.0.113.101",
+    listen_port=8001,
+    hf_model="google/gemma",
+    api_key="sk-x",
+    public_port=8001,
+    max_model_len=None,
+) -> IntendedDeployment:
+    """One of our rentals' intents, as a fleet.hosts row mints it, with a recipe of the given length."""
+    return IntendedDeployment(
+        key=deployment_key(model_name, host=host, listen_port=listen_port),
+        model_name=model_name,
+        name=name or model_name,
+        origin=HOSTS,
+        host=host,
+        listen_port=listen_port,
+        recipe=VllmRecipe(hf_model=hf_model, served_name=model_name, max_model_len=max_model_len),
+        api_key=api_key,
+        public_port=public_port,
     )
-    defaults.update(kwargs)
-    return FleetDeployment(**defaults)
+
+
+def _server(**kwargs):
+    return FleetDeployment(_intent(**kwargs))
 
 
 def _record(
@@ -571,16 +586,14 @@ def test_oversized_false_when_unmeasured():
 
     s.kv_cache_tokens = 1000
     s.observed_max_model_len = None
-    s.max_model_len = None
     assert s.oversized is False
 
 
 def test_oversized_falls_back_to_configured_length():
     """Before a scrape lands, the configured value is what we have."""
-    s = _server()
+    s = _server(max_model_len=131072)
     s.kv_cache_tokens = 40960
     s.observed_max_model_len = None
-    s.max_model_len = 131072
     assert s.oversized is True
 
 
