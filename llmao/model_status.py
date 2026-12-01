@@ -15,10 +15,14 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Deployment lifecycle, signal staleness, skew badges, and model roll-up.
+"""The deployment states, the badges, and the model roll-up.
 
-Pure functions. Callers pass probe observations and the fleet intervals from
-config.yaml. This module does not probe, and it does not read Fleet objects.
+The names (lifecycle states, signals, skew badges), the per-deployment
+status record the rules produce (``DeploymentStatus``), and the roll-up of
+one model's deployments (``model_status``). The rules themselves (the
+lifecycle, staleness, the badges) are methods of ``FleetDeployment`` in
+``llmao/fleet.py``, which imports this module and reads its own fields.
+This module does not probe, and it does not read Fleet objects.
 
 The lifecycle splits into two kinds of thing:
 
@@ -42,7 +46,6 @@ signal is stale. Stale is Unknown, not Down.
 
 from __future__ import annotations
 
-import time
 from dataclasses import dataclass
 
 # Lifecycle. One per deployment.
@@ -105,185 +108,10 @@ SKEW_PHRASE = {
 
 
 @dataclass(frozen=True)
-class DeploymentSnapshot:
-    """One intended deployment, as model_status reads it.
-
-    Self-hosted probe fields are the counters ``record_probe`` already keeps.
-    ``probe_ok`` is None until the first probe. ``fails`` is the count after
-    the probe being described. Commercial rows leave the vLLM fields empty.
-
-    Three levels of contact, and ``ok`` is the middle one, not "all is well":
-    ``reached`` is any answer from vLLM's HTTP server (a 503 counts);
-    ``probe_ok`` is a 200 from /health, which takes no key, so it is vLLM's
-    own word that it is serving; ``key_rejected`` is /v1/models' verdict on
-    our key. A Rejected rental has ``probe_ok`` True.
-    """
-
-    model_name: str
-    self_hosted: bool
-    probe_ok: bool | None = None
-    fails: int = 0
-    last_ok: float | None = None
-    vllm_probed_at: float | None = None
-    in_litellm: bool = False
-    litellm_healthy: bool | None = None
-    litellm_health_at: float | None = None
-    context_window: int | None = None
-    kv_cache_tokens: int | None = None
-    # How many deployments LiteLLM holds under this key. More than one is
-    # duplicates: LiteLLM keeps a second copy when asked twice.
-    litellm_copies: int = 0
-    # When we last handed this rental its config. None until a GET /vllm/config
-    # succeeded for it since we started. One of the two loading starts.
-    config_served_at: float | None = None
-    # Did the last health probe reach vLLM's HTTP server (an answer, e.g. a
-    # 503 while the model loads) as opposed to no connection at all? None
-    # until the first probe. Mostly display; with no loading start it decides
-    # between Awaiting and Stalled once the grace has run out.
-    reached: bool | None = None
-    # When a probe first reached vLLM's HTTP server in this process. The
-    # other loading start: a rental answering 503 is loading whether or not it
-    # fetched its config from this process (an approved host that fetched
-    # before a restart never fetches again). None until a probe reaches.
-    first_reached_at: float | None = None
-    # When this process first tried to probe the server. The clock for a
-    # server that has no loading start and never answers: Awaiting until
-    # health_grace_s after this, then Stalled. None until the first attempt.
-    first_probed_at: float | None = None
-    # The last /v1/models answer with the working key: True is a 401, False
-    # is a 200, None is not asked yet or no usable answer. Read only when the
-    # probe passes; a rental that does not answer /health has no key to judge.
-    key_rejected: bool | None = None
-    # Consecutive probe passes the key has been refused. Reset by a 200, and
-    # by a failed probe, which interrupts the run.
-    rejected_passes: int = 0
-    # The host verdict from the provider listings (Fleet.place_servers).
-    # Foreign needs it; nothing else here reads it.
-    unlisted: bool = False
-
-    def status(self, cfg: object, now: float | None = None) -> DeploymentStatus:
-        """The lifecycle, the two signals and the skew badges, read at `now`.
-
-        cfg carries the thresholds (health_grace_s, health_fail_threshold,
-        the two probe intervals); they are not facts about the deployment,
-        which is why they arrive as an argument.
-        """
-        now = now or time.time()
-        lifecycle = self.lifecycle(float(cfg.health_grace_s), int(cfg.health_fail_threshold), now)
-
-        misses = int(cfg.health_fail_threshold)
-        vllm_stale = _stale(self.vllm_probed_at, now, cfg.health_interval_s, misses)
-        litellm_stale = _stale(self.litellm_health_at, now, cfg.litellm_health_interval_s, misses)
-        vllm_signal = _signal(self.probe_ok, vllm_stale) if self.self_hosted else SIGNAL_UNKNOWN
-        litellm_signal = _signal(self.litellm_healthy, litellm_stale)
-
-        # The signal that decides "is this replica really up" is vLLM for a
-        # rental and LiteLLM for a commercial endpoint. A stale one drops out
-        # of the roll-up instead of reading as down.
-        driving_unknown = vllm_signal == SIGNAL_UNKNOWN if self.self_hosted else litellm_signal == SIGNAL_UNKNOWN
-        counted = lifecycle in (HEALTHY, UNHEALTHY, REJECTED) and not driving_unknown
-
-        skew: list[str] = []
-        if not self.in_litellm and lifecycle in (HEALTHY, CONFIGURED):
-            skew.append(SKEW_INTENDED_NOT_IN_LITELLM)
-        if vllm_signal == SIGNAL_UP and litellm_signal == SIGNAL_DOWN:
-            skew.append(SKEW_VLLM_UP_LITELLM_DOWN)
-        if vllm_signal == SIGNAL_DOWN and litellm_signal == SIGNAL_UP:
-            skew.append(SKEW_VLLM_DOWN_LITELLM_UP)
-        if self.litellm_copies > 1:
-            skew.append(SKEW_DUPLICATED)
-
-        return DeploymentStatus(
-            model_name=self.model_name,
-            self_hosted=self.self_hosted,
-            lifecycle=lifecycle,
-            vllm_signal=vllm_signal,
-            litellm_signal=litellm_signal,
-            skew=tuple(skew),
-            context_window=self.context_window,
-            kv_cache_tokens=self.kv_cache_tokens,
-            counted=counted,
-            reached=self.reached,
-        )
-
-    def lifecycle(self, grace_s: float, fail_threshold: int, now: float) -> str:
-        """Name the state these observations describe, read at `now`.
-
-        The two thresholds are the only knobs the rules read; they are not
-        facts about the deployment, which is why they arrive as arguments.
-        A commercial deployment reads none of the three.
-        """
-        if self.self_hosted:
-            return self._self_hosted_lifecycle(grace_s, fail_threshold, now)
-        return self._commercial_lifecycle()
-
-    @property
-    def loading_start(self) -> float | None:
-        """When the loading window began, or None when it has not.
-
-        The config fetch or the first probe that reached vLLM, whichever is
-        earlier. Either alone is a start: a rental that fetched its config is
-        loading before vLLM listens, and a rental answering 503 is loading
-        whether or not this process served its config.
-        """
-        starts = [t for t in (self.config_served_at, self.first_reached_at) if t is not None]
-        if not starts:
-            return None
-        return min(starts)
-
-    def _self_hosted_lifecycle(self, grace_s: float, fail_threshold: int, now: float) -> str:
-        """Name the vLLM observation.
-
-        A passing probe: Healthy, always -- including the first probe after a
-        control-plane restart -- unless /v1/models refused the working key:
-        Rejected, and Foreign once the refusal has run ``REJECTED_PASSES``
-        passes at a host no listing names. Loading not started (no config
-        fetch and no probe has reached vLLM, see ``loading_start``): Unhealthy
-        if it is in LiteLLM and the probe failed (it was serving before a
-        restart, now down); Stalled if nothing has answered at all for
-        ``grace_s`` after the first probe attempt (a rental that died, with no
-        deployment left to say so); otherwise Awaiting contact. Loading
-        started but not yet up: Loading while inside ``grace_s`` of the
-        start, Stalled past it. After it has been Healthy, ``fail_threshold``
-        failures: Unhealthy; fewer keep Healthy (hold-over-the-threshold).
-
-        The not-reached clock runs from the first attempt, not from unlisted's
-        listing count: a new RunPod rental is unlisted within minutes but
-        fetches its config only after its image pull, and must not read
-        Stalled five minutes after the admin created it. A probe that reaches
-        (a 503) is not on this clock: it is a loading start, and the grace
-        runs from it.
-        """
-        if self.probe_ok is True:
-            if self.key_rejected is True:
-                if self.unlisted and self.rejected_passes >= REJECTED_PASSES:
-                    return FOREIGN
-                return REJECTED
-            return HEALTHY
-        start = self.loading_start
-        if start is None:
-            if self.in_litellm and self.probe_ok is False:
-                return UNHEALTHY
-            not_reached = self.probe_ok is False and self.reached is False
-            if not_reached and self.first_probed_at is not None and (now - self.first_probed_at) >= grace_s:
-                return STALLED
-            return AWAITING
-        if self.last_ok is not None:
-            return UNHEALTHY if self.fails >= fail_threshold else HEALTHY
-        if self.probe_ok is None:
-            return LOADING
-        return LOADING if (now - start) < grace_s else STALLED
-
-    def _commercial_lifecycle(self) -> str:
-        if self.litellm_healthy is True:
-            return HEALTHY
-        if self.litellm_healthy is False:
-            return UNHEALTHY
-        return CONFIGURED
-
-
-@dataclass(frozen=True)
 class DeploymentStatus:
+    """What FleetDeployment.status says of one deployment at one moment: the lifecycle, the two signals,
+    the badges, and what the roll-up needs of it."""
+
     model_name: str
     self_hosted: bool
     lifecycle: str
@@ -305,18 +133,6 @@ class ModelStatus:
     privacy: str
     context_window: int | None
     concurrency: int | None
-
-
-def _stale(probed_at: float | None, now: float, interval_s: float, misses: int) -> bool:
-    if probed_at is None:
-        return True
-    return (now - probed_at) > misses * float(interval_s)
-
-
-def _signal(up: bool | None, stale: bool) -> str:
-    if stale or up is None:
-        return SIGNAL_UNKNOWN
-    return SIGNAL_UP if up else SIGNAL_DOWN
 
 
 def _privacy(rows: list[DeploymentStatus], *, orphaned: bool) -> str:

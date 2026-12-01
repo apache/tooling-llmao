@@ -501,10 +501,11 @@ holds the fleet state the runners and pages read. `LiteLLMBackend` takes
 the same `Fleet`; it and its `DeploymentManager`
 (`llmao/proxy/deployments.py`, which adds and deletes deployments and
 confirms every write by re-reading `/model/info`) are the only things
-that write deployments to LiteLLM. The lifecycle/skew logic in
-`model_status.py` works on a `DeploymentSnapshot`, a frozen record a
-deployment builds out of itself (`FleetDeployment.snapshot`), and returns a
-status object (`snapshot.status`), with no shared mutable state.
+that write deployments to LiteLLM. The lifecycle and skew rules are
+methods of `FleetDeployment` reading its own stored observations at a
+given clock (`lifecycle`, `status`); `model_status.py` holds the state
+names, the frozen `DeploymentStatus` a read produces, and the roll-up of
+one model's deployments.
 
 ```mermaid
 classDiagram
@@ -595,22 +596,19 @@ classDiagram
     +read_at
     +under(key)
   }
-  class DeploymentSnapshot
   class DeploymentStatus
   class ModelStatus
 
   Fleet "1" *-- "0..n" FleetDeployment : deployments
   Fleet "1" *-- "0..n" Approval : approvals
+  FleetDeployment "1" o-- "1" IntendedDeployment : intent
   FleetDeployment "1" o-- "0..1" Rental : placed on
   FleetDeployment "1" o-- "0..1" VllmProbe : last probe
-  FleetDeployment ..> IntendedDeployment : from_intended()
   Fleet "1" -- "1" LiteLLMBackend : held by
   LiteLLMBackend "1" *-- "1" DeploymentManager : deployments
   DeploymentManager ..> LiteLLMDeployments : fetch_deployments()
   Fleet ..> LiteLLMDeployments : update_litellm_deployments()
-  FleetDeployment ..> DeploymentSnapshot : snapshot()
   FleetDeployment ..> DeploymentStatus : status()
-  DeploymentSnapshot ..> DeploymentStatus : status()
   DeploymentStatus ..> ModelStatus : model_status()
 ```
 

@@ -82,14 +82,13 @@ def _server(name: str, *, host: str = "203.0.113.101", port: int = 8001, ok: boo
     srv.observed_max_model_len = 40960
     srv.kv_cache_tokens = 40960 * 4
     srv.config_served_at = time.time() - 100
-    # One success is Healthy. Three failures after that success is Unhealthy;
-    # in_litellm must be set first or a failure with no config history is Awaiting.
+    # One success is Healthy. Three failures after that success is Unhealthy.
     if ok:
         _record(srv, True, now=time.time(), grace_s=1800, fail_threshold=3)
     else:
-        _record(srv, True, now=time.time() - 1, grace_s=1800, fail_threshold=3, in_litellm=True)
+        _record(srv, True, now=time.time() - 1, grace_s=1800, fail_threshold=3)
         for _ in range(3):
-            _record(srv, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused", in_litellm=True)
+            _record(srv, False, now=time.time(), grace_s=1800, fail_threshold=3, err="refused")
     return srv
 
 

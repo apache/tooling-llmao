@@ -15,10 +15,12 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""Status roll-up. No Fleet objects and no probes."""
+"""The rules read at a fixed clock, and the status roll-up. No Fleet, no real probes."""
 
 from types import SimpleNamespace
 
+from llmao.fleet import FleetDeployment
+from llmao.intent import provider_intent
 from llmao.model_status import (
     AVAILABLE,
     AWAITING,
@@ -36,9 +38,11 @@ from llmao.model_status import (
     STALLED,
     UNAVAILABLE,
     UNHEALTHY,
-    DeploymentSnapshot,
     model_status,
 )
+from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMHealth
+from llmao.vllm_client import VllmProbe
+from tests.test_fleet_health import _intent
 
 # Same keys config.yaml fleet.* already has. Not the design doc's round numbers.
 CFG = SimpleNamespace(
@@ -50,11 +54,55 @@ CFG = SimpleNamespace(
 NOW = 10_000.0
 MODEL = "qwen3-8b"
 
+# The counters record_probe keeps, and the listing's verdict, set as given.
+_COUNTERS = {"fails", "last_ok", "config_served_at", "first_reached_at", "first_probed_at", "key_rejected"}
+_COUNTERS |= {"rejected_passes", "unlisted", "kv_cache_tokens"}
 
-def _self(**kw) -> DeploymentSnapshot:
+
+def _observed(
+    dep: FleetDeployment,
+    *,
+    probe_ok=None,
+    reached=None,
+    vllm_probed_at=None,
+    in_litellm=False,
+    litellm_copies=None,
+    litellm_healthy=None,
+    litellm_health_at=None,
+    context_window=None,
+    **counters,
+) -> FleetDeployment:
+    """The observations a test names, put where the runners put them.
+
+    ``probe_ok``, ``reached`` and ``vllm_probed_at`` make the last probe
+    (``probe_ok`` None: never probed; ``reached`` follows ``probe_ok`` when
+    not given); ``in_litellm`` and ``litellm_copies`` make the LiteLLM rows;
+    ``litellm_healthy`` and ``litellm_health_at`` its /health verdict;
+    ``context_window`` is the served window as read. The rest are the
+    counters record_probe keeps.
+    """
+    if probe_ok is not None:
+        if reached is None:
+            reached = probe_ok
+        dep.probe = VllmProbe(
+            dep.api_base or "", vllm_probed_at or NOW, reached, probe_ok, None if probe_ok else "down"
+        )
+    copies = int(in_litellm) if litellm_copies is None else litellm_copies
+    row = LiteLLMDeployment(id="id", model_name=MODEL, api_base=dep.api_base or "", key=dep.key)
+    dep.litellm = (row,) * copies
+    if litellm_healthy is not None:
+        dep.litellm_health = LiteLLMHealth(litellm_healthy, litellm_health_at or NOW)
+    dep.observed_max_model_len = context_window
+    unknown = set(counters) - _COUNTERS
+    assert not unknown, unknown
+    for field, value in counters.items():
+        setattr(dep, field, value)
+    return dep
+
+
+def _self(**kw) -> FleetDeployment:
+    """One of our rentals' deployments, healthy and in LiteLLM unless the test says otherwise."""
     base = dict(
-        model_name=MODEL,
-        self_hosted=True,
         config_served_at=NOW - 10,
         probe_ok=True,
         fails=0,
@@ -67,7 +115,14 @@ def _self(**kw) -> DeploymentSnapshot:
         kv_cache_tokens=40960 * 4,
     )
     base.update(kw)
-    return DeploymentSnapshot(**base)
+    return _observed(FleetDeployment(_intent(model_name=MODEL)), **base)
+
+
+def _commercial(**kw) -> FleetDeployment:
+    """A provider line's deployment, with nothing observed unless the test says otherwise."""
+    return _observed(
+        FleetDeployment(provider_intent("example", MODEL, f"example/{MODEL}", "https://api.example/v1")), **kw
+    )
 
 
 def test_fleet_fixture_rollup_is_degraded():
@@ -202,15 +257,13 @@ def test_stale_vllm_is_excluded():
 
 
 def test_commercial_configured_is_not_counted_and_both_kinds_are_mixed():
-    commercial = DeploymentSnapshot(model_name=MODEL, self_hosted=False, context_window=200_000).status(CFG, NOW)
+    commercial = _commercial(context_window=200_000).status(CFG, NOW)
     assert commercial.lifecycle == CONFIGURED
     assert commercial.counted is False
     assert commercial.skew == (SKEW_INTENDED_NOT_IN_LITELLM,)
 
     healthy_rental = _self().status(CFG, NOW)
-    up_commercial = DeploymentSnapshot(
-        model_name=MODEL,
-        self_hosted=False,
+    up_commercial = _commercial(
         in_litellm=True,
         litellm_healthy=True,
         litellm_health_at=NOW,
@@ -219,7 +272,7 @@ def test_commercial_configured_is_not_counted_and_both_kinds_are_mixed():
     summary = model_status(MODEL, [healthy_rental, up_commercial])
     assert summary.privacy == MIXED
     # The external row is configured even while LiteLLM does not have it.
-    down_commercial = DeploymentSnapshot(model_name=MODEL, self_hosted=False, context_window=200_000).status(CFG, NOW)
+    down_commercial = _commercial(context_window=200_000).status(CFG, NOW)
     assert model_status(MODEL, [healthy_rental, down_commercial]).privacy == MIXED
     assert model_status(MODEL, [up_commercial]).privacy == EXTERNAL
     assert summary.rollup == AVAILABLE

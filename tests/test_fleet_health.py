@@ -104,13 +104,13 @@ def _record(
     err: str | None = None,
     reached: bool | None = None,
     key_rejected: bool | None = None,
-    in_litellm: bool = False,
 ) -> None:
     """Record one probe on the server, built from what a test says it found.
 
     ``reached`` follows the error when not given: a 503 is an answer, a
     timeout or no connection is not. ``key_rejected`` stands in for what
-    /v1/models answered: a 401, a 200, or not asked.
+    /v1/models answered: a 401, a 200, or not asked. Whether the deployment
+    is in LiteLLM is what the test put in ``dep.litellm`` (_registered).
     """
     if reached is None:
         reached = ok or bool(err and err.startswith("HTTP"))
@@ -118,7 +118,7 @@ def _record(
     found = VllmProbe(f"http://{srv.address}:{srv.public_port}", now, reached, ok, None if ok else err or "unhealthy")
     if status is not None:
         found = VllmProbe(found.url, now, reached, ok, found.error, served_status=status)
-    srv.record_probe(found, grace_s=grace_s, fail_threshold=fail_threshold, in_litellm=in_litellm)
+    srv.record_probe(found, grace_s=grace_s, fail_threshold=fail_threshold)
 
 
 def _registered(dep, *, id: str = "id-1", api_base: str | None = None) -> None:
@@ -140,7 +140,7 @@ def test_the_build_is_kept_across_probes_and_a_failed_read_of_it_is_said():
 
     def probe(**fields):
         found = VllmProbe(f"http://{srv.address}:{srv.public_port}", 10.0, True, True, None, **fields)
-        srv.record_probe(found, grace_s=60.0, fail_threshold=3, in_litellm=True)
+        srv.record_probe(found, grace_s=60.0, fail_threshold=3)
 
     probe(served_status=200, max_model_len=4096, version="0.25.1")
     assert (srv.observed_version, srv.version_error) == ("0.25.1", "")
@@ -722,12 +722,13 @@ def test_the_first_reached_probe_is_a_loading_start():
 def test_a_rental_healthy_once_in_this_process_has_the_hold_over():
     """After a restart the first Healthy probe is a loading start, so a blip is held over the threshold."""
     s = _server()
-    _record(s, True, now=10.0, grace_s=1800, fail_threshold=3, reached=True, in_litellm=True)
+    _registered(s)
+    _record(s, True, now=10.0, grace_s=1800, fail_threshold=3, reached=True)
     assert s.state == HEALTHY
-    _record(s, False, now=55.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False, in_litellm=True)
+    _record(s, False, now=55.0, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
     assert s.state == HEALTHY
     for now in (100.0, 145.0):
-        _record(s, False, now=now, grace_s=1800, fail_threshold=3, err="no connection", reached=False, in_litellm=True)
+        _record(s, False, now=now, grace_s=1800, fail_threshold=3, err="no connection", reached=False)
     assert s.state == UNHEALTHY
 
 
