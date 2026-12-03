@@ -473,3 +473,71 @@ models:
         vision encoder. Qwen's figures put it ahead of Qwen3-30B-A3B on
         GPQA, MMLU-Pro and competition math. Reasoning on by default; send
         enable_thinking:false to keep it cheap. Not yet measured.
+
+  # Our own model, trained from scratch with trashpanda on Apache Software
+  # Foundation source code. A base model: it continues text and was never
+  # taught to chat or use tools.
+  #
+  # hosted_vllm/ because validate_models requires it for every vLLM recipe.
+  # Under hosted_vllm/, LiteLLM sends even a /v1/completions request to vLLM's
+  # /v1/chat/completions (LiteLLM's docs: text completion for a chat provider
+  # goes to its chat endpoint), and LiteLLM's /health check is a chat request
+  # too. A base model has no chat template, so vLLM would refuse both. The
+  # --chat-template below is a pass-through: it joins the messages' text with
+  # no roles or markers, so a chat request becomes plain text to continue.
+  # /v1/completions, /v1/chat/completions and LiteLLM's health check then all
+  # work.
+  - model_name: trashpanda-110m-apache
+    litellm_params:
+      model: hosted_vllm/trashpanda-110m-apache
+    model_info:
+      vllm:
+        model: ata-systems/trashpanda-110m-apache
+        source:
+          kind: hf
+        # Private on Hugging Face until published: the rental pulls it with
+        # fleet.hf_token, which needs read access to ata-systems.
+        #
+        # 110M parameters at FP32 is 0.44 GiB; rounded up so the fit check
+        # fails closed. It fits beside anything.
+        vram_gb: 1
+        # 0.44G of weights plus the tokenizer and provenance manifest.
+        disk_gb: 1
+        # Trained at a 512-token context: an architectural ceiling, not a
+        # choice.
+        max_model_len: 512
+        # KV cache per token: keys and values, 12 layers, 12 KV heads of 64,
+        # four bytes each at FP32 (2 x 12 x 12 x 64 x 4). Derived from the
+        # recipe, not measured; check num_key_value_heads in its config.json.
+        kv_bytes_per_token: 73728
+        args:
+          # Trained and exported in FP32, and FP32 costs nothing at this
+          # size. If vLLM refuses FP32 on a rental, bfloat16 (untested).
+          - --dtype
+          - float32
+          # Pass-through chat template; see the note above. BOS first, as the
+          # tokenizer adds it to a plain prompt. Single-line form; the
+          # installer quotes it with shlex and escapes the % for supervisor.
+          - --chat-template
+          - "{{ bos_token }}{% for m in messages %}{{ m.content }}{% endfor %}"
+          # No reasoning or tool parser: it has neither.
+      display_name: "trashpanda 110M (Apache code)"
+      good_for: "Completing Java code and writing a method body from its Javadoc. Continues text; doesn't follow instructions or chat."
+      context_window: 512
+      license: Apache-2.0
+      openness: "open source: weights, training code and training data"
+      weights_distribution: "ata-systems/trashpanda-110m-apache (HF, FP32) · vLLM"
+      training_data_provenance: "documented: source code from 300 Apache Software Foundation repositories (about 201M tokens, mostly Java), listed in the export's provenance manifest"
+      provenance_record: "present: trashpanda provenance manifest in the export (python -m trashpanda provenance verify <export>)"
+      modality: text
+      supports_thinking: false
+      thinks_by_default: false
+      notes: >-
+        Llama architecture, 110M parameters, Mistral tokenizer, 512-token
+        context. Trained from scratch in about 15 hours on two Titan X
+        (Pascal) cards. Give it the start of a file or a Javadoc comment, not
+        a question: a chat request is joined into plain text and continued,
+        so roles and instructions mean nothing to it. On held-out Apache
+        repositories it scores 0.735 bits per byte; on a code-pair bug test,
+        0.898 accuracy, ahead of GPT-2 and Pythia-160M. Weak at plain
+        English. Not yet served or measured here.
