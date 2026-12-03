@@ -29,6 +29,7 @@ from quart import jsonify, request
 
 from llmao.auth import current_identity
 from llmao.intent import UnknownHostError
+from llmao.models import catalog
 from llmao.provisioning import HOST_HEADER, config_for_host, fetch_refusal, rental_name
 from llmao.seam import AuthzError
 
@@ -111,6 +112,18 @@ def api(fn):
 @api
 async def healthz():
     return {"status": "ok"}
+
+
+@APP.get("/models.json")
+@api
+async def models_json():
+    """Public: what each model is and how to call it, for services built on the gateway.
+
+    Nothing secret: models.yaml is committed, and llmao/models.py catalog()
+    names the fields that leave. No sign-in: a service reads it at startup,
+    before it has anything to sign in with.
+    """
+    return {"models": catalog(APP.models)}
 
 
 @APP.get("/vllm/config")

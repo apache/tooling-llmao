@@ -225,7 +225,7 @@ ramp produces numbers that look like a regression and are not.
 ```
 main.py                  entry: create_app, run_standalone / run_asgi
 pages.py                 HTML + /static
-api.py                   JSON /healthz, /vllm/config, /v1/*
+api.py                   JSON /healthz, /vllm/config, /models.json, /v1/*
 templates/ static/       EZT + Bootstrap
 bin/fetch-thirdparty.sh  vendor Bootstrap, icons, Apache ECharts
 bin/gen-litellm-master-key.sh   print sk-… for admin key

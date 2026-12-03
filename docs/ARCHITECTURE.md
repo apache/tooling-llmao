@@ -443,7 +443,7 @@ flowchart LR
   subgraph handlers [request handlers]
     AUTH[OAuth + session<br/>require + seam.authorize]
     PAGES["pages.py: / projects keys<br/>models admin admin/capacity help"]
-    JSON["api.py: /vllm/config<br/>/v1/projects/…/usage, budget, /healthz"]
+    JSON["api.py: /vllm/config, /models.json<br/>/v1/projects/…/usage, budget, /healthz"]
   end
   subgraph state [in-process state]
     FLEET["Fleet: servers, deployments,<br/>approvals, rentals, orphans"]

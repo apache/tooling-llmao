@@ -25,6 +25,7 @@ export OPENAI_API_KEY=<your personal access token>
 ```
 
 `GET https://llm.apache.org/v1/models` with that key lists the models it can reach.
+`GET https://llm.apache.org/models.json`, with no key, says what each model is: its window, whether it thinks by default, and the reasoning levels it accepts.
 
 Setup for each tool:
 

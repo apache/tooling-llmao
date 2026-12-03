@@ -192,6 +192,41 @@ def public_models(models: list) -> list[dict[str, Any]]:
     return out
 
 
+# What GET /models.json tells another service about each model: how to call
+# it, never where or how it is served (no vllm recipe, no supply fields). An
+# allowlist, so a field added to models.yaml is private until named here.
+_CATALOG_FIELDS = (
+    "display_name",
+    "good_for",
+    "context_window",
+    "modality",
+    "supports_thinking",
+    "thinks_by_default",
+    "reasoning_effort_levels",
+    "license",
+    "openness",
+)
+
+
+def catalog(models: list) -> list[dict[str, Any]]:
+    """The model catalog as JSON for services that call the gateway (GET /models.json).
+
+    One row per model in models.yaml, whether or not it is served right now:
+    a caller asks the gateway's /v1/models for what its key can reach. The
+    context window is the contract every deployment of the model honours.
+    """
+    rows = []
+    for m in public_models(models):
+        row: dict[str, Any] = {"model_name": str(m.get("model_name"))}
+        for key in _CATALOG_FIELDS:
+            value = m.get(key)
+            if value is None:
+                continue
+            row[key] = [str(v) for v in value] if isinstance(value, (list, tuple)) else value
+        rows.append(row)
+    return rows
+
+
 # Fields that describe how/where we obtain or serve a model (partnerships, HF paths).
 _SUPPLY_PATH_KEYS = frozenset(
     {
