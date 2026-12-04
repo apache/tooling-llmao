@@ -474,6 +474,104 @@ models:
         GPQA, MMLU-Pro and competition math. Reasoning on by default; send
         enable_thinking:false to keep it cheap. Not yet measured.
 
+  # Needs a vLLM that knows the Qwen4 architecture (qwen4_moe): merged to
+  # vLLM main on 2026-12-04 (vllm-project/vllm#71659), in no numbered release
+  # as of that day (v0.34.0 is 2026-11-16). vLLM publishes it as the image
+  # vllm/vllm-openai:qwen4, and its recipe at recipes.vllm.ai/Qwen/Qwen4-35B-A3B
+  # is where the flags below come from. The rentals' vLLM moves to meet it.
+  - model_name: qwen4-35b
+    litellm_params:
+      model: hosted_vllm/qwen4-35b
+    model_info:
+      vllm:
+        # Qwen's own FP8 build, not the BF16 one: BF16 is 114 GB to pull
+        # and 72.7 GB of GPU-resident weights, which leaves a 96GB card too
+        # little KV cache to be worth the rental. Block-quantized FP8
+        # (weight_block_size [128, 128]), so the same DeepGEMM caveat as
+        # qwen3-8b: Hopper and Blackwell, not GB10. The attention, linear-
+        # attention, shared-expert, vision and MTP weights stay BF16; only
+        # the routed experts and the n-gram table are FP8.
+        model: Qwen/Qwen4-35B-A3B-FP8
+        source:
+          kind: hf
+        # vLLM's recipe: 39.7 GB of GPU-resident weights at FP8. Rounded up
+        # so the fit check fails closed. The safetensors are 56 GiB, but
+        # 20.5 GB of that is the n-gram embedding table (20B parameters, a
+        # 10M-entry bigram/trigram lookup at layer 2), which vLLM offloads
+        # to HOST RAM by default. Nothing here declares host RAM: a rental
+        # with under ~24 GB free will fail to load while passing the fit
+        # check, and that would be the first thing to check.
+        vram_gb: 41
+        # 56.0 GiB of weights (60 GB); room for the torch compile cache.
+        disk_gb: 65
+        # 131072, matching the others so callers need not track which model
+        # has which window. Native maximum is 1,048,576; serving that would
+        # spend the cache on fewer, longer requests.
+        max_model_len: 131072
+        # KV cache per token: only the 10 full-attention layers of 40 hold
+        # one (every fourth layer; the other 30 are Gated DeltaNet, whose
+        # state is per sequence). Keys and values, 2 KV heads of 256, one
+        # byte each at --kv-cache-dtype fp8 (2 x 10 x 2 x 256 x 1 = 10240),
+        # plus the sparse-attention indexer's own cache, 1 head of 128 per
+        # full-attention layer before its compression (1280). Derived from
+        # config.json, not measured.
+        kv_bytes_per_token: 11520
+        args:
+          # fp8, not the nvfp4 the recipe uses: nvfp4 is Blackwell-only and
+          # fp8 is what every rental here runs. The recipe also sets the
+          # indexer cache to fp8 (--attention-config.indexer_kv_dtype), which
+          # vLLM refuses below SM89 (an A100 is SM80); left at its default.
+          - --kv-cache-dtype
+          - fp8
+          - --enable-prefix-caching
+          - --enable-chunked-prefill
+          # 16384 against the 2048 default. Suits an 80GB or 96GB card; see
+          # the note at the top of this file before copying it elsewhere.
+          - --max-num-batched-tokens
+          - "16384"
+          # The tokenizer is tiktoken-based and ships as code in the repo
+          # (encoding_qwen4.py); vLLM needs this to load it until its native
+          # tokenizer lands (vllm-project/vllm#71879).
+          - --trust-remote-code
+          # qwen4 for both, per vLLM's recipe. Not yet verified against the
+          # model's real output; see the gemma4 note on parser names.
+          - --reasoning-parser
+          - qwen4
+          - --enable-auto-tool-choice
+          - --tool-call-parser
+          - qwen4
+          # Not taken from the recipe, to try once the model serves:
+          # --speculative-config '{"method":"mtp","num_speculative_tokens":3}'
+          # (the checkpoint carries a 1-layer MTP head) for faster decode,
+          # and --disable-flashinfer-autotune for a faster start.
+      display_name: "Qwen4 35B-A3B"
+      good_for: "Reasoning, code, images and agents that use tools, from the newest Qwen generation. Thinks by default, so slow to start answering."
+      context_window: 131072
+      license: Apache-2.0
+      openness: open-weight
+      weights_distribution: "Qwen/Qwen4-35B-A3B-FP8 (HF, FP8) · vLLM"
+      training_data_provenance: "undisclosed (Alibaba)"
+      provenance_record: absent
+      # A 27-layer vision encoder in the checkpoint. Not yet verified with
+      # a test image as the others were.
+      modality: text+vision
+      supports_thinking: true
+      # Qwen's card: thinking on by default at reasoning_effort "high";
+      # enable_thinking:false is the same as "off". Whether a caller sending
+      # "medium", which Qwen4 does not list, gets a 400 as on Qwen3.8 is not
+      # yet measured; if so, a route-level reasoning_effort default shields
+      # only callers that send nothing.
+      thinks_by_default: true
+      reasoning_effort_levels: [xhigh, high, low, off]
+      notes: >-
+        MoE, 35B total with 3B active (256 experts, 8 routed plus 1 shared),
+        hybrid Gated DeltaNet with sparse attention every fourth layer, a 20B
+        n-gram embedding table that vLLM keeps in host RAM, and a 1-layer MTP
+        head. Native 1M context, served at 131072. Qwen's recommended
+        sampling is temperature 1.0, top_p 0.95, top_k 20 when thinking, and
+        0.7 / 0.8 / 20 with presence_penalty 1.5 when not. Not yet served or
+        measured here.
+
   # Our own model, trained from scratch with trashpanda on Apache Software
   # Foundation source code. A base model: it continues text and was never
   # taught to chat or use tools.
