@@ -71,9 +71,9 @@ from llmao.intent import (
 from llmao.models import VllmRecipe, validate_models, warn_deprecated
 from llmao.provisioning import ConfigFetch, ProvisioningRecord
 from llmao.reconcile import DeploymentKey, norm_base, normalize_peer_ip
-from llmao.rental import ProviderRentals, Rental, match_rental
-from llmao.runpod_client import fetch_hardware, fetch_pods, rentals_from_pods
-from llmao.vast_client import fetch_instances, rentals_from_body
+from llmao.rentals import ProviderRentals, Rental, match_rental
+from llmao.rentals.runpod import fetch_hardware, fetch_pods, rentals_from_pods
+from llmao.rentals.vast import fetch_instances, rentals_from_body
 from llmao.vllm_client import VllmProbe, probe
 
 if TYPE_CHECKING:
@@ -408,7 +408,7 @@ class Fleet:
         # their pass counts. Both set by update_litellm_deployments.
         self.litellm: LiteLLMDeployments | None = None
         self.orphans: list[Orphan] = []
-        # What each provider we rent from last reported (llmao/rental.py).
+        # What each provider we rent from last reported (llmao/rentals).
         # None until read, by run_rentals, the one place the providers are
         # asked; the lifecycle applies the latest sets it finds here.
         self.vast_rentals: ProviderRentals | None = None

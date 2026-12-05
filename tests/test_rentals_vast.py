@@ -26,8 +26,8 @@ from box import Box
 from llmao.deployment import AWAITING, Deployment
 from llmao.fleet import Fleet, validate_fleet
 from llmao.models import load_models
-from llmao.rental import ProviderRentals
-from llmao.vast_client import ports_from_instance, rentals_from_body
+from llmao.rentals import ProviderRentals
+from llmao.rentals.vast import ports_from_instance, rentals_from_body
 from tests.test_fleet import EXAMPLE, FLEET_KNOBS
 from tests.test_fleet_health import _deployment, _intent
 

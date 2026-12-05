@@ -51,7 +51,7 @@ from urllib.parse import quote
 
 from box import Box
 
-from llmao.rental import Rental, price
+from llmao.rentals import Rental, price
 
 if TYPE_CHECKING:
     import httpx

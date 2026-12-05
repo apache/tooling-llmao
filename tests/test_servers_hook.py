@@ -24,7 +24,7 @@ from box import Box
 
 from llmao.fleet import HOOK_RETRY_S, Fleet, validate_fleet
 from llmao.models import load_models
-from llmao.rental import ProviderRentals, Rental
+from llmao.rentals import ProviderRentals, Rental
 from tests.test_fleet import EXAMPLE, _cfg
 
 HOOK = {"script": "bin/sync-nodeping.py", "settings": {"api_key": "np-key", "prefix": "rai"}}

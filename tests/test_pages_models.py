@@ -50,7 +50,7 @@ from llmao.models import load_models
 from llmao.provisioning import ConfigFetch
 from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments
 from llmao.reconcile import deployment_key
-from llmao.rental import ProviderRentals, Rental
+from llmao.rentals import ProviderRentals, Rental
 from llmao.vllm_client import VllmProbe
 from tests.test_fleet import EXAMPLE
 from tests.test_fleet_health import _deployment, _health, _intent, _record, _registered

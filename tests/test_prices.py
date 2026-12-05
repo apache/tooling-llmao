@@ -27,13 +27,13 @@ import pytest
 from box import Box
 
 import llmao.fleet
-import llmao.runpod_client
+import llmao.rentals.runpod
 from llmao.capacity import HOUR_S, HourlyRollup
 from llmao.fleet import UNLISTED_PASSES, Fleet
-from llmao.rental import ProviderRentals, Rental, match_rental
-from llmao.runpod_client import fetch_hardware, rentals_from_pods
+from llmao.rentals import ProviderRentals, Rental, match_rental
+from llmao.rentals.runpod import fetch_hardware, rentals_from_pods
+from llmao.rentals.vast import VAST_CONSOLE_URL, rentals_from_body
 from llmao.sampler import MetricsSampler
-from llmao.vast_client import VAST_CONSOLE_URL, rentals_from_body
 from tests.test_fleet_health import _deployment, _intent
 
 
@@ -228,8 +228,8 @@ def test_every_runpod_pod_is_kept_with_its_status_and_address():
 
 def test_a_card_type_and_a_network_volume_are_looked_up_once_per_process(monkeypatch):
     """The second read names the same card type and volume: no request. Their sizes never change."""
-    monkeypatch.setattr(llmao.runpod_client, "_CARD_BY_ID", {})
-    monkeypatch.setattr(llmao.runpod_client, "_VOLUME_GB_BY_ID", {})
+    monkeypatch.setattr(llmao.rentals.runpod, "_CARD_BY_ID", {})
+    monkeypatch.setattr(llmao.rentals.runpod, "_VOLUME_GB_BY_ID", {})
     requests = []
 
     def handle(request):

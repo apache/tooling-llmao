@@ -311,7 +311,7 @@ for how a change reaches history.
 | `llmao/proxy/client.py` | `LiteLLMBackend`: the one transport to LiteLLM's admin API and its managers for teams, keys, metering, tiers, requests, skew, notices, memory | |
 | `llmao/proxy/deployments.py` | `DeploymentManager`: what LiteLLM has, and the only writes that change it | `docs/fleet-reconcile-design.md` |
 | `llmao/fleet.py`, `llmao/intent.py`, `llmao/reconcile.py` | the live fleet, what we intend to serve, and the pure joins between intent, rentals and LiteLLM | `docs/fleet-reconcile-design.md` |
-| `llmao/provisioning.py`, `llmao/vllm_client.py`, `llmao/vast_client.py`, `llmao/runpod_client.py`, `llmao/rental.py` | the rental's config at boot; what we read from a vLLM process; what each provider reports about our rentals | `docs/rental-protocol.md` |
+| `llmao/provisioning.py`, `llmao/vllm_client.py`, `llmao/rentals/` | the rental's config at boot; what we read from a vLLM process; what each provider reports about our rentals (`Rental` in the package, one module per provider) | `docs/rental-protocol.md` |
 | `llmao/deployment.py` | one intended deployment and what has been observed of it: the rules (lifecycle, signals, badges) and the model roll-up | `docs/rental-lifecycle.md` |
 | `llmao/models.py` | `models.yaml` | |
 | `llmao/sampler.py`, `llmao/capacity.py`, `llmao/planning.py` | reading `/metrics`; capacity values, demand values, the rollup and the pruner; what the values say, for the page | `docs/capacity-design.md` |

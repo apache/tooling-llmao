@@ -65,7 +65,7 @@ if TYPE_CHECKING:
     from llmao.intent import IntendedDeployment
     from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMHealth
     from llmao.reconcile import DeploymentKey
-    from llmao.rental import Rental
+    from llmao.rentals import Rental
     from llmao.vllm_client import VllmProbe
 
 _LOGGER = logging.getLogger(__name__)
@@ -222,7 +222,7 @@ class Deployment:
         # ever been visible by reading a vLLM startup log by hand.
         self.kv_cache_tokens: int | None = None
         # The machine this server runs on, as its provider reports it
-        # (llmao/rental.py). None until a provider's set names this host,
+        # (llmao/rentals). None until a provider's set names this host,
         # which for a machine no provider lists is never. Once matched, the
         # same machine's Rental keeps it here through a stop or a restart
         # under a new address.

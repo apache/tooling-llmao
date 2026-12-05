@@ -20,9 +20,15 @@
 One of the six reconcile sources (docs/fleet-reconcile-design.md,
 Vocabulary). A ``Rental`` is what one provider says about one machine:
 nothing of ours is on it, and a new one replaces it on every fetch.
-``ProviderRentals`` is one provider's set as of one fetch. The clients
-(``vast_client``, ``runpod_client``) parse each provider's JSON into
-Rentals; this module knows no provider's JSON.
+``ProviderRentals`` is one provider's set as of one fetch. This module
+knows no provider's JSON.
+
+Each provider we rent from has a module beside this one (``vast``,
+``runpod``), of the same shape: a ``fetch_*`` that does the I/O and
+nothing else, and a parser that does no I/O and turns the body into
+Rentals, ports and all. ``fleet.py``'s rentals runner is the only caller.
+A new provider is a new module of that shape and a third set in
+``Fleet.place_servers``; nothing here changes.
 
 The one piece of logic about rentals is ``match_rental``: which Rental a
 host is on. By address first; failing that, the same machine it was on last time,

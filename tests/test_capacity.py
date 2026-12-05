@@ -40,7 +40,7 @@ from llmao.capacity import (
     retention_days,
 )
 from llmao.proxy.client import MemoryStore
-from llmao.rental import Rental
+from llmao.rentals import Rental
 from llmao.vllm_client import Sample
 from tests.fake_transport import fake_memory
 

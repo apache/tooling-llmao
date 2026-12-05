@@ -34,7 +34,7 @@ from llmao.fleet import (
 from llmao.intent import UnknownHostError, derive_vllm_api_key, provider_intent, vllm_api_key
 from llmao.models import VllmRecipe, load_models
 from llmao.provisioning import HOST_HEADER, config_for_host, rental_name
-from llmao.rental import ProviderRentals, Rental
+from llmao.rentals import ProviderRentals, Rental
 from tests.fake_http import StreamsViaGet
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "models.yaml"

@@ -61,7 +61,7 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     import pathlib
 
-    from llmao.rental import Rental
+    from llmao.rentals import Rental
     from llmao.vllm_client import Sample
 
 from asfpy.stopwatch import Stopwatch

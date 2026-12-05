@@ -18,7 +18,7 @@ reader that produces it, and nothing below `fleet.py` imports `fleet.py`:
 |---|---|---|
 | config.yaml rows, approvals, provider lines | `IntendedDeployment` | `intent.py` |
 | the rental's `GET /vllm/config` | `ConfigFetch` | `provisioning.py` |
-| the providers' rentals | `Rental`, `ProviderRentals` | `rental.py` |
+| the providers' rentals | `Rental`, `ProviderRentals` | `rentals/__init__.py` |
 | the probe of one address | `VllmProbe` | `vllm_client.py` |
 | LiteLLM's deployments | `LiteLLMDeployment`, `LiteLLMDeployments` | `proxy/deployments.py` |
 | LiteLLM's own `/health` | `LiteLLMHealth` | `proxy/deployments.py` |
