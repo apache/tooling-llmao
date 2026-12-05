@@ -50,7 +50,7 @@ from llmao.models import load_models
 from llmao.provisioning import ConfigFetch
 from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments
 from llmao.reconcile import deployment_key
-from llmao.rentals import ProviderRentals, Rental
+from llmao.rentals import Listing, Rental
 from llmao.vllm_client import VllmProbe
 from tests.test_fleet import EXAMPLE
 from tests.test_fleet_health import _deployment, _health, _intent, _record, _registered
@@ -421,7 +421,7 @@ def test_a_stamped_orphan_offers_remove_from_litellm_only_even_on_a_listed_host(
         name="1",
         status="running",
     )
-    fleet.vast_rentals = ProviderRentals("vast", by_id={"1": rental})
+    fleet.vast_rentals = Listing("vast", by_id={"1": rental})
     (item,) = pages.attention_items(fleet)
     assert [a.label for a in item.actions] == ["Remove from LiteLLM"]
     assert all(a.host != "198.51.100.9" or a.kind == "remove" for a in item.actions), "never an Approve by address"

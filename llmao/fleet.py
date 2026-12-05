@@ -71,7 +71,7 @@ from llmao.intent import (
 from llmao.models import VllmRecipe, validate_models, warn_deprecated
 from llmao.provisioning import ConfigFetch, ProvisioningRecord
 from llmao.reconcile import DeploymentKey, norm_base, normalize_peer_ip
-from llmao.rentals import ProviderRentals, Rental, match_rental
+from llmao.rentals import Listing, Rental, match_rental
 from llmao.rentals.runpod import fetch_hardware, fetch_pods, rentals_from_pods
 from llmao.rentals.vast import fetch_instances, rentals_from_body
 from llmao.vllm_client import VllmProbe, probe
@@ -411,8 +411,8 @@ class Fleet:
         # What each provider we rent from last reported (llmao/rentals).
         # None until read, by run_rentals, the one place the providers are
         # asked; the lifecycle applies the latest sets it finds here.
-        self.vast_rentals: ProviderRentals | None = None
-        self.runpod_rentals: ProviderRentals | None = None
+        self.vast_rentals: Listing | None = None
+        self.runpod_rentals: Listing | None = None
         # Set once run_rentals has made its first read, answered or not. The
         # first lifecycle pass waits for it (FIRST_RENTALS_WAIT_S at most).
         self.rentals_read = asyncio.Event()
@@ -709,7 +709,7 @@ class Fleet:
         key = gpu_host_api_key(self.cfg, "vast")
         if not key:
             return
-        self.vast_rentals = ProviderRentals("Vast", rentals_from_body(await fetch_instances(key, client=client)))
+        self.vast_rentals = Listing("Vast", rentals_from_body(await fetch_instances(key, client=client)))
 
     async def read_runpod_rentals(self, client: httpx.AsyncClient) -> None:
         """Read what RunPod reports about our pods into runpod_rentals. Nothing when RunPod is not configured."""
@@ -718,7 +718,7 @@ class Fleet:
             return
         pods = await fetch_pods(key, client=client)
         hardware = await fetch_hardware(key, pods, client=client)
-        self.runpod_rentals = ProviderRentals("RunPod", rentals_from_pods(pods, hardware=hardware))
+        self.runpod_rentals = Listing("RunPod", rentals_from_pods(pods, hardware=hardware))
 
     async def read_rentals(self, client: httpx.AsyncClient) -> None:
         """One read of every provider we rent from, each on its own: an outage at one leaves the other read.
@@ -847,7 +847,7 @@ class Fleet:
                 # Its old machine, and that machine's price, no longer apply.
                 srv.rental = None
 
-    def apply_rentals(self, *sets: ProviderRentals | None) -> list[Deployment]:
+    def apply_rentals(self, *sets: Listing | None) -> list[Deployment]:
         """Put each server on its Rental from the providers' sets; the servers some provider names.
 
         The matching rule is rental.match_rental: by address, else the same

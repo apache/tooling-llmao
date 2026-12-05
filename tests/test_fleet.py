@@ -34,7 +34,7 @@ from llmao.fleet import (
 from llmao.intent import UnknownHostError, derive_vllm_api_key, provider_intent, vllm_api_key
 from llmao.models import VllmRecipe, load_models
 from llmao.provisioning import HOST_HEADER, config_for_host, rental_name
-from llmao.rentals import ProviderRentals, Rental
+from llmao.rentals import Listing, Rental
 from tests.fake_http import StreamsViaGet
 
 EXAMPLE = Path(__file__).resolve().parent.parent / "models.yaml"
@@ -115,7 +115,7 @@ def _place(fleet, mapping) -> None:
             status="running",
             ports=Box({str(k): int(v) for k, v in ports.items()}),
         )
-    fleet.apply_rentals(ProviderRentals("Vast", rentals))
+    fleet.apply_rentals(Listing("Vast", rentals))
 
 
 def _approvable(cfg, models):
@@ -235,8 +235,8 @@ def _rental(host="198.51.100.8", *, provider="Vast", id="1", status="running", p
 
 
 def _discover(fleet, handler, *, vast=(), runpod=()):
-    fleet.vast_rentals = ProviderRentals("Vast", {r.id: r for r in vast})
-    fleet.runpod_rentals = ProviderRentals("RunPod", {r.id: r for r in runpod}) if runpod else None
+    fleet.vast_rentals = Listing("Vast", {r.id: r for r in vast})
+    fleet.runpod_rentals = Listing("RunPod", {r.id: r for r in runpod}) if runpod else None
 
     async def run():
         async with _client(handler) as client:
@@ -325,7 +325,7 @@ def test_intended_hosts_are_not_discovered():
     assert (srv.state, srv.public_port, srv.vllm_probed_at) == (AWAITING, None, None)
     # A pod a server sits on is intended, even when the row is keyed by its address.
     pod = _rental("127.0.0.1", provider="RunPod", id="pod-9")
-    fleet.apply_rentals(ProviderRentals("RunPod", {"pod-9": pod}))
+    fleet.apply_rentals(Listing("RunPod", {"pod-9": pod}))
     assert _discover(fleet, handler, runpod=[pod]) == {}
 
 
@@ -720,7 +720,7 @@ def test_a_deployment_is_named_by_its_model_and_its_rental():
     assert legacy.label == "gemma4-26b on 203.0.113.101:8001"
     rental = _rental("203.0.113.9", id="53865410")
     assert rental.ident == "Vast 53865410"
-    fleet.apply_rentals(ProviderRentals("Vast", {rental.id: rental}))
+    fleet.apply_rentals(Listing("Vast", {rental.id: rental}))
     assert named.label == "qwen3-8b on Vast 53865410:8001"
     assert sorted(d.label for d in fleet.deployments) == sorted([named.label, legacy.label])
     bought = Deployment(provider_intent("xAI", "grok-4", "xai/grok-4", "https://api.x.ai/v1"), **THRESHOLDS)

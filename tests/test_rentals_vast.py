@@ -26,7 +26,7 @@ from box import Box
 from llmao.deployment import AWAITING, Deployment
 from llmao.fleet import Fleet, validate_fleet
 from llmao.models import load_models
-from llmao.rentals import ProviderRentals
+from llmao.rentals import Listing
 from llmao.rentals.vast import ports_from_instance, rentals_from_body
 from tests.test_fleet import EXAMPLE, FLEET_KNOBS
 from tests.test_fleet_health import _deployment, _intent
@@ -87,7 +87,7 @@ def test_truncated_page_still_returns_what_we_have(caplog):
 def _placed(host: str) -> Deployment:
     s = _deployment(_intent(host=host, public_port=None))
     fleet = Fleet(cfg=None, deployments=[s])
-    fleet.apply_rentals(ProviderRentals("Vast", rentals_from_body({"instances": [INSTANCE], "total_instances": 1})))
+    fleet.apply_rentals(Listing("Vast", rentals_from_body({"instances": [INSTANCE], "total_instances": 1})))
     return s
 
 

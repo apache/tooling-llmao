@@ -18,7 +18,7 @@ reader that produces it, and nothing below `fleet.py` imports `fleet.py`:
 |---|---|---|
 | config.yaml rows, approvals, provider lines | `IntendedDeployment` | `intent.py` |
 | the rental's `GET /vllm/config` | `ConfigFetch` | `provisioning.py` |
-| the providers' rentals | `Rental`, `ProviderRentals` | `rentals/__init__.py` |
+| the providers' rentals | `Rental`, `Listing` | `rentals/__init__.py` |
 | the probe of one address | `VllmProbe` | `vllm_client.py` |
 | LiteLLM's deployments | `LiteLLMDeployment`, `LiteLLMDeployments` | `proxy/deployments.py` |
 | LiteLLM's own `/health` | `LiteLLMHealth` | `proxy/deployments.py` |
@@ -99,7 +99,7 @@ answered 200, or 503, or nothing; `/v1/models` said 401, or 200, or was
 not asked; the window was this. A LiteLLM read says: these rows exist
 now. A listing says: these rentals exist now, at these addresses. Each
 is a frozen record beside the reader that fetched it (`VllmProbe`,
-`LiteLLMDeployments`, `ProviderRentals`), and that is all a source ever
+`LiteLLMDeployments`, `Listing`), and that is all a source ever
 gives: a fact about an instant.
 
 An observation alone cannot name the state, because the same observation

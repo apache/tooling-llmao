@@ -20,7 +20,7 @@
 One of the six reconcile sources (docs/fleet-reconcile-design.md,
 Vocabulary). A ``Rental`` is what one provider says about one machine:
 nothing of ours is on it, and a new one replaces it on every fetch.
-``ProviderRentals`` is one provider's set as of one fetch. This module
+``Listing`` is one provider's set as of one fetch. This module
 knows no provider's JSON.
 
 Each provider we rent from has a module beside this one (``vast``,
@@ -128,7 +128,7 @@ class Rental:
 
 
 @dataclass(frozen=True)
-class ProviderRentals:
+class Listing:
     """Every machine one provider reports we rent, as of ``fetched_at``.
 
     Keyed by the provider's id. An empty set is a real answer (nothing
@@ -145,7 +145,7 @@ class ProviderRentals:
         return iter(self.by_id.values())
 
 
-def match_rental(host: str, last: Rental | None, *sets: ProviderRentals | None) -> Rental | None:
+def match_rental(host: str, last: Rental | None, *sets: Listing | None) -> Rental | None:
     """The Rental a server is on, from the given provider sets, or None.
 
     ``host`` is the server's name, its ``fleet.hosts`` key. By the name the

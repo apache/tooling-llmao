@@ -521,7 +521,7 @@ classDiagram
     +approvals: dict~host, Approval~
     +litellm: LiteLLMDeployments
     +orphans: list~Orphan~
-    +vast_rentals, runpod_rentals: ProviderRentals
+    +vast_rentals, runpod_rentals: Listing
     +discovered: dict~name, Discovered~
     +ready: Event
     +run_lifecycle()

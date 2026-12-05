@@ -30,7 +30,7 @@ import llmao.fleet
 import llmao.rentals.runpod
 from llmao.capacity import HOUR_S, HourlyRollup
 from llmao.fleet import UNLISTED_PASSES, Fleet
-from llmao.rentals import ProviderRentals, Rental, match_rental
+from llmao.rentals import Listing, Rental, match_rental
 from llmao.rentals.runpod import fetch_hardware, rentals_from_pods
 from llmao.rentals.vast import VAST_CONSOLE_URL, rentals_from_body
 from llmao.sampler import MetricsSampler
@@ -68,7 +68,7 @@ def _rental(price, provider="Vast", id="1", label="GB10 x1", host="", status="ru
 def _reported(*rentals, provider=None):
     """One provider's set, as of now: what it reports we rent."""
     provider = provider or (rentals[0].provider if rentals else "Vast")
-    return ProviderRentals(provider, Box({r.id: r for r in rentals}))
+    return Listing(provider, Box({r.id: r for r in rentals}))
 
 
 def test_a_vast_rental_is_its_instance_gpus_status_address_and_price():
@@ -274,7 +274,7 @@ def test_a_provider_set_is_stamped_when_made_and_iterates_its_rentals():
     assert reported.provider == "Vast"
     assert before <= reported.fetched_at <= time.time()
     assert [r.id for r in reported] == ["a", "b"]
-    assert ProviderRentals("RunPod", fetched_at=5.0).fetched_at == 5.0
+    assert Listing("RunPod", fetched_at=5.0).fetched_at == 5.0
 
 
 def test_a_host_matches_its_rental_by_address_then_by_the_machine_it_was_on():
@@ -589,7 +589,7 @@ def test_a_stale_listing_concludes_nothing_about_the_hosts_it_lacks():
     fleet = _fleet_renting_from_both([on_old, absent])
     old = time.time() - llmao.fleet.STALE_LISTING_PASSES * llmao.fleet.RENTALS_INTERVAL_S - 1
     fleet.vast_rentals = _reported()
-    fleet.runpod_rentals = ProviderRentals(
+    fleet.runpod_rentals = Listing(
         "RunPod", Box(p=_rental(2.49, provider="RunPod", id="p", host="203.0.113.30")), fetched_at=old
     )
     for _ in range(UNLISTED_PASSES + 1):
@@ -606,9 +606,9 @@ def test_listings_say_each_providers_age_staleness_and_last_error(caplog):
         ("Vast", "never", True, ""),
         ("RunPod", "never", True, ""),
     ]
-    fleet.vast_rentals = ProviderRentals("Vast", fetched_at=now - 32)
+    fleet.vast_rentals = Listing("Vast", fetched_at=now - 32)
     limit = llmao.fleet.STALE_LISTING_PASSES * llmao.fleet.RENTALS_INTERVAL_S
-    fleet.runpod_rentals = ProviderRentals("RunPod", fetched_at=now - limit - 1)
+    fleet.runpod_rentals = Listing("RunPod", fetched_at=now - limit - 1)
     vast, runpod = fleet.listings(now=now)
     assert (vast.ago, vast.stale) == ("32s ago", False)
     assert runpod.stale is True
@@ -631,7 +631,7 @@ def test_listings_say_each_providers_age_staleness_and_last_error(caplog):
     assert fleet.listings(now=now)[1].error == "ConnectError: name resolution failed"
 
     async def read_runpod_ok(client):
-        fleet.runpod_rentals = ProviderRentals("RunPod", fetched_at=now)
+        fleet.runpod_rentals = Listing("RunPod", fetched_at=now)
 
     fleet.read_runpod_rentals = read_runpod_ok
     asyncio.run(fleet.read_rentals(None))
