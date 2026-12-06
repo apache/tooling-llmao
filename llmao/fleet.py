@@ -33,6 +33,7 @@ Rental JSON `servers[].model` is still the HF weights id.
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import pathlib
@@ -71,9 +72,7 @@ from llmao.intent import (
 from llmao.models import VllmRecipe, validate_models, warn_deprecated
 from llmao.provisioning import ConfigFetch, ProvisioningRecord
 from llmao.reconcile import DeploymentKey, norm_base, normalize_peer_ip
-from llmao.rentals import Listing, Rental, match_rental
-from llmao.rentals.runpod import fetch_hardware, fetch_pods, rentals_from_pods
-from llmao.rentals.vast import fetch_instances, rentals_from_body
+from llmao.rentals import Listing, ListingReader, Rental, match_rental, runpod, vast
 from llmao.vllm_client import VllmProbe, probe
 
 if TYPE_CHECKING:
@@ -102,6 +101,20 @@ RENTALS_INTERVAL_S = 60
 # it is probed, rather than reading as unreached for one health interval.
 FIRST_RENTALS_WAIT_S = 30.0
 
+# The providers we rent from, in the order their listings are read and
+# shown: the name a Listing carries, and the module that fetches it.
+PROVIDERS = (("Vast", vast), ("RunPod", runpod))
+
+
+def _listing_reader(keys: dict[str, str]) -> ListingReader:
+    """The reader for the providers with a key in ``keys`` (provider name to API key, "" for none).
+
+    Empty, and false, for a fleet that rents from nobody.
+    """
+    providers = {name: functools.partial(module.fetch, keys[name]) for name, module in PROVIDERS if keys.get(name)}
+    return ListingReader(providers, stale_after_s=STALE_LISTING_PASSES * RENTALS_INTERVAL_S)
+
+
 # Two hysteresis counts, one per clock. Each is a constant rather than a config
 # key: no p6 change, no eyaml round-trip. Both mirror fleet.health_fail_threshold,
 # which exists for the same reason: one failed vLLM probe does not mean a rental
@@ -123,6 +136,10 @@ UNLISTED_PASSES = 3
 # interval, with the threshold a constant like the two above (production's
 # health_fail_threshold is 3). A stale set still places the servers on it, and
 # concludes nothing about the hosts it lacks.
+#
+# This and RENTALS_INTERVAL_S may want to become fleet.* config knobs, as the
+# health thresholds are, once a deployment needs them different; constants
+# until then.
 STALE_LISTING_PASSES = 3
 
 # Consecutive reads of the LiteLLM deployments (skew_interval_s, 180s) on
@@ -408,18 +425,16 @@ class Fleet:
         # their pass counts. Both set by update_litellm_deployments.
         self.litellm: LiteLLMDeployments | None = None
         self.orphans: list[Orphan] = []
-        # What each provider we rent from last reported (llmao/rentals).
-        # None until read, by run_rentals, the one place the providers are
-        # asked; the lifecycle applies the latest sets it finds here.
-        self.vast_rentals: Listing | None = None
-        self.runpod_rentals: Listing | None = None
+        # What each provider we rent from last reported (llmao/rentals): the
+        # reader holds one Listing per configured provider, None until read
+        # by run_rentals, the one place the providers are asked; the
+        # lifecycle applies the latest listings it finds there.
+        self.listing_reader = _listing_reader(
+            {name: cfg and gpu_host_api_key(cfg, name.lower()) for name, _ in PROVIDERS}
+        )
         # Set once run_rentals has made its first read, answered or not. The
         # first lifecycle pass waits for it (FIRST_RENTALS_WAIT_S at most).
         self.rentals_read = asyncio.Event()
-        # Why the last read of a provider failed, by provider name, while it
-        # keeps failing; cleared by a read that answers. With the set's age
-        # it is what /admin shows for a listing that has gone stale.
-        self.listing_errors: dict[str, str] = {}
         # Rentals nobody intends, by the name the rental sends (discover_rentals, every pass).
         self.discovered: dict[str, Discovered] = {}
         # The servers hook (run_servers_hook): what the last run that
@@ -704,91 +719,24 @@ class Fleet:
             if own:
                 await client.aclose()
 
-    async def read_vast_rentals(self, client: httpx.AsyncClient) -> None:
-        """Read what Vast reports about our instances into vast_rentals. Nothing when Vast is not configured."""
-        key = gpu_host_api_key(self.cfg, "vast")
-        if not key:
-            return
-        self.vast_rentals = Listing("Vast", rentals_from_body(await fetch_instances(key, client=client)))
-
-    async def read_runpod_rentals(self, client: httpx.AsyncClient) -> None:
-        """Read what RunPod reports about our pods into runpod_rentals. Nothing when RunPod is not configured."""
-        key = gpu_host_api_key(self.cfg, "runpod")
-        if not key:
-            return
-        pods = await fetch_pods(key, client=client)
-        hardware = await fetch_hardware(key, pods, client=client)
-        self.runpod_rentals = Listing("RunPod", rentals_from_pods(pods, hardware=hardware))
-
-    async def read_rentals(self, client: httpx.AsyncClient) -> None:
-        """One read of every provider we rent from, each on its own: an outage at one leaves the other read.
-
-        A provider that does not answer keeps its last set, which the
-        outage only makes older, and is logged. Raises nothing.
-        """
-        for provider, read in (("Vast", self.read_vast_rentals), ("RunPod", self.read_runpod_rentals)):
-            try:
-                await read(client)
-            except asyncio.CancelledError:
-                raise
-            except Exception as e:
-                # Logged on the first failure of a run of them, not on each:
-                # an outage lasts, and /admin carries the error meanwhile.
-                if provider not in self.listing_errors:
-                    _LOGGER.warning("the %s rentals could not be read: %s", provider, fmt.log_safe(e))
-                self.listing_errors[provider] = f"{type(e).__name__}: {fmt.log_safe(e)}"
-            else:
-                if self.listing_errors.pop(provider, None):
-                    _LOGGER.info("the %s rentals are read again", provider)
-
-    def listings(self, *, now: float | None = None) -> list[Box]:
-        """Each provider we rent from, with how long since its listing was last read, and whether that is stale.
-
-        ``Box(provider, ago, stale, error)``: ``ago`` reads "32s ago",
-        "26h ago" or "never"; ``stale`` when no read has answered
-        within STALE_LISTING_PASSES listing intervals, the one staleness
-        rule (docs/fleet-reconcile-design.md, guards), which a read that
-        keeps failing reaches in a few minutes; ``error`` is why the last
-        read failed, "" while reads answer. A stale set is still applied to
-        the servers on it, since the machines have not moved, but it
-        concludes nothing about hosts it lacks (place_servers), and /admin
-        says so.
-        """
-        stamp = now or time.time()
-        limit = STALE_LISTING_PASSES * RENTALS_INTERVAL_S
-        out = []
-        for provider, rentals in (("Vast", self.vast_rentals), ("RunPod", self.runpod_rentals)):
-            if not gpu_host_api_key(self.cfg, provider.lower()):
-                continue
-            read_at = rentals and rentals.fetched_at
-            out.append(
-                Box(
-                    provider=provider,
-                    ago=f"{fmt.ago_short(read_at, now=stamp)} ago" if read_at else "never",
-                    stale=read_at is None or stamp - read_at > limit,
-                    error=self.listing_errors.get(provider, ""),
-                )
-            )
-        return out
-
     async def run_rentals(self) -> None:
-        """Runner: keep vast_rentals and runpod_rentals current, reading both providers every RENTALS_INTERVAL_S.
+        """Runner: keep the listing reader current, reading every provider every RENTALS_INTERVAL_S.
 
         This is the only place llmao asks a provider about our machines.
         The lifecycle never asks; on each pass it places servers from
-        whatever sets are here (place_servers), so a provider's clock and
-        the probe clock are independent. The interval is enough: a new
-        machine is still provisioning when the next read places it, and a
-        machine never moves. With no provider key configured (a local
+        whatever listings the reader holds (place_servers), so a provider's
+        clock and the probe clock are independent. The interval is enough:
+        a new machine is still provisioning when the next read places it,
+        and a machine never moves. With no provider key configured (a local
         fleet) there is nothing to read, and the runner returns at once.
         """
-        if not (gpu_host_api_key(self.cfg, "vast") or gpu_host_api_key(self.cfg, "runpod")):
+        if not self.listing_reader:
             self.rentals_read.set()
             return
         while True:
             try:
                 async with httpx.AsyncClient(timeout=httpx.Timeout(30.0)) as client:
-                    await self.read_rentals(client)
+                    await self.listing_reader.read(client)
             finally:
                 self.rentals_read.set()
             await asyncio.sleep(RENTALS_INTERVAL_S)
@@ -823,15 +771,13 @@ class Fleet:
         while llmao was down was, after the restart, a host no listing had
         ever named, and the sentence never showed.
         """
-        placed = self.apply_rentals(self.runpod_rentals, self.vast_rentals)
-        # Every provider we rent from has a fresh set: only then does a host
-        # none of them names count as absent. A set that is unread or stale
-        # (listings) says nothing, so an outage at a provider leaves the
-        # verdicts standing rather than calling its hosts unlisted. Neither
+        placed = self.apply_rentals(*self.listing_reader.sets)
+        # Every provider we rent from has a fresh listing: only then does a
+        # host none of them names count as absent. A listing that is unread
+        # or stale says nothing, so an outage at a provider leaves the
+        # verdicts standing rather than calling its hosts unlisted. No
         # provider configured (a local fleet): nothing is unlisted.
-        listings = self.listings()
-        complete = bool(listings) and not any(listing.stale for listing in listings)
-        if not complete:
+        if not self.listing_reader.complete():
             return
         for srv in self.servers:
             listed = srv in placed
@@ -962,15 +908,20 @@ class Fleet:
         names = self.intended_names()
         on = {(s.rental.provider, s.rental.id) for s in self.servers if s.rental is not None}
         found: dict[str, Discovered] = {}
-        for rentals in (self.vast_rentals, self.runpod_rentals):
-            for rental in rentals or ():
-                # The name is the provider client's word, not a peer address:
-                # it is compared as given. Only an address is normalized.
-                name = rental.name
-                address = normalize_peer_ip(rental.host)
-                if not name or name in names or (address and address in names) or (rental.provider, rental.id) in on:
-                    continue
-                found[name] = Discovered(rental, await self._discovery_probes(client, rental, address, stamp), stamp)
+        for rental in self.listing_reader:
+            # The name is the provider client's word, not a peer address:
+            # it is compared as given. Only an address is normalized.
+            name = rental.name
+            address = normalize_peer_ip(rental.host)
+            if not name:
+                continue
+            # Intended under either the name or the address, or a server
+            # already sits on this machine: nothing to discover.
+            intended = name in names or (address and address in names)
+            occupied = (rental.provider, rental.id) in on
+            if intended or occupied:
+                continue
+            found[name] = Discovered(rental, await self._discovery_probes(client, rental, address, stamp), stamp)
         if set(found) != set(self.discovered):
             _LOGGER.info("fleet: rentals nobody intends: %s", sorted(found) or "none")
         self.discovered = found
@@ -1014,7 +965,7 @@ class Fleet:
         # TO DISCUSS: this handshake between two runners, the event, the
         # timeout and the keys checked in two places, is brittle. How the
         # Rentals are managed wants a rethink.
-        if gpu_host_api_key(self.cfg, "vast") or gpu_host_api_key(self.cfg, "runpod"):
+        if self.listing_reader:
             try:
                 await asyncio.wait_for(self.rentals_read.wait(), FIRST_RENTALS_WAIT_S)
             except TimeoutError:

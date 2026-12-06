@@ -24,11 +24,13 @@ nothing of ours is on it, and a new one replaces it on every fetch.
 knows no provider's JSON.
 
 Each provider we rent from has a module beside this one (``vast``,
-``runpod``), of the same shape: a ``fetch_*`` that does the I/O and
-nothing else, and a parser that does no I/O and turns the body into
-Rentals, ports and all. ``fleet.py``'s rentals runner is the only caller.
-A new provider is a new module of that shape and a third set in
-``Fleet.place_servers``; nothing here changes.
+``runpod``), of the same shape: ``fetch(key, client=...)`` does the I/O
+and returns one Listing, built by a parser that does no I/O and turns the
+body into Rentals, ports and all. ``ListingReader`` is the reader for this
+source: it holds the configured providers' fetches, asks each on a pass
+and keeps its latest Listing, and ``fleet.py``'s rentals runner is its only
+caller. A new provider is a new module of that shape and one line naming
+it in ``fleet.py``; nothing here changes.
 
 The one piece of logic about rentals is ``match_rental``: which Rental a
 host is on. By address first; failing that, the same machine it was on last time,
@@ -38,11 +40,21 @@ pod, which names no address, or on a restarted one under a new address.
 
 from __future__ import annotations
 
+import asyncio
+import logging
 import time
+from collections.abc import Awaitable, Callable, Iterator
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from box import Box
+
+from llmao import fmt
+
+if TYPE_CHECKING:
+    import httpx
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -143,6 +155,98 @@ class Listing:
 
     def __iter__(self):
         return iter(self.by_id.values())
+
+
+# A provider's fetch with its key bound: ``await fetch(client=client)`` is one Listing.
+Fetcher = Callable[..., Awaitable[Listing]]
+
+
+class ListingReader:
+    """The reader for the providers' rentals: asks each provider we rent from, and keeps its latest Listing.
+
+    Built with the configured providers by name, each a ``Fetcher``; a
+    provider with no key configured is not here, and a fleet that rents
+    from nobody has an empty reader, which is false. ``listings`` holds
+    the latest answer per provider, None until its first read: an empty
+    Listing is a real answer (nothing rented), None is a source configured
+    and not yet read, which concludes nothing. Iterating the reader walks
+    every Rental across the listings that have answered.
+
+    ``stale_after_s`` is the one staleness rule (docs/fleet-reconcile-design.md,
+    guards): a listing no read has refreshed within it is stale, which a
+    read that keeps failing reaches in a few minutes. A stale listing is
+    still applied to the servers on it, since the machines have not moved,
+    but it concludes nothing about hosts it lacks, and /admin says so.
+    """
+
+    def __init__(self, providers: dict[str, Fetcher], *, stale_after_s: float):
+        self.providers = Box(providers)
+        self.listings: dict[str, Listing | None] = Box({name: None for name in providers})
+        # Why the last read of a provider failed, by name, while it keeps
+        # failing; cleared by a read that answers. Shown beside the age.
+        self.errors: dict[str, str] = Box()
+        self.stale_after_s = stale_after_s
+
+    def __bool__(self) -> bool:
+        return bool(self.providers)
+
+    def __iter__(self) -> Iterator[Rental]:
+        for listing in self.sets:
+            yield from listing
+
+    @property
+    def sets(self) -> tuple[Listing, ...]:
+        """The listings that have answered, in provider order: what match_rental takes."""
+        return tuple(listing for listing in self.listings.values() if listing is not None)
+
+    async def read(self, client: httpx.AsyncClient) -> None:
+        """One read of every provider, each on its own: an outage at one leaves the other read.
+
+        A provider that does not answer keeps its last Listing, which the
+        outage only makes older, and is logged. Raises nothing.
+        """
+        for provider, fetch in self.providers.items():
+            try:
+                self.listings[provider] = await fetch(client=client)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                # Logged on the first failure of a run of them, not on each:
+                # an outage lasts, and /admin carries the error meanwhile.
+                if provider not in self.errors:
+                    _LOGGER.warning("the %s rentals could not be read: %s", provider, fmt.log_safe(e))
+                self.errors[provider] = f"{type(e).__name__}: {fmt.log_safe(e)}"
+            else:
+                if self.errors.pop(provider, None):
+                    _LOGGER.info("the %s rentals are read again", provider)
+
+    def freshness(self, *, now: float | None = None) -> list[Box]:
+        """Each provider, with how long since its listing was last read, and whether that is stale.
+
+        ``Box(provider, ago, stale, error)``: ``ago`` reads "32s ago",
+        "26h ago" or "never"; ``stale`` when no read has answered within
+        ``stale_after_s``; ``error`` is why the last read failed, "" while
+        reads answer.
+        """
+        stamp = now or time.time()
+        out = []
+        for provider in self.providers:
+            listing = self.listings.get(provider)
+            read_at = listing and listing.fetched_at
+            out.append(
+                Box(
+                    provider=provider,
+                    ago=f"{fmt.ago_short(read_at, now=stamp)} ago" if read_at else "never",
+                    stale=read_at is None or stamp - read_at > self.stale_after_s,
+                    error=self.errors.get(provider, ""),
+                )
+            )
+        return out
+
+    def complete(self, *, now: float | None = None) -> bool:
+        """Whether every provider has answered and none is stale: only then does a host none names count as absent."""
+        fresh = self.freshness(now=now)
+        return bool(fresh) and not any(listing.stale for listing in fresh)
 
 
 def match_rental(host: str, last: Rental | None, *sets: Listing | None) -> Rental | None:

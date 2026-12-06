@@ -996,7 +996,7 @@ def deployment_rows(fleet, *, admin: bool) -> list:
     """
     rows = []
     # The listings not read lately: a host they lack may be listed after all.
-    stale = [listing for listing in fleet.listings() if listing.stale] if admin else []
+    stale = [listing for listing in fleet.listing_reader.freshness() if listing.stale] if admin else []
     for dep in fleet.deployments:
         if dep.self_hosted:
             last_ok = dep.last_ok_display
@@ -1569,7 +1569,7 @@ async def admin_index(result):
     # Each provider's listing and its age; stale when not read lately,
     # which is how a provider outage shows the same day (RunPod's v1 API
     # was retired and the last report stood for a day before anyone saw).
-    listings = APP.fleet.listings()
+    listings = APP.fleet.listing_reader.freshness()
     result.listings = [
         Box(provider=li.provider, ago=li.ago, error=li.error, stale=ezt.boolean(li.stale)) for li in listings
     ]
@@ -1853,8 +1853,8 @@ async def admin_capacity(result):
 
     # What the providers report now, to say which rentals have ended; None
     # until a provider has been read, which says nothing either way.
-    reported = [r for r in (APP.fleet.vast_rentals, APP.fleet.runpod_rentals) if r is not None]
-    listed = {r.ident: r.status for rentals in reported for r in rentals} if reported else None
+    reader = APP.fleet.listing_reader
+    listed = {r.ident: r.status for r in reader} if reader.sets else None
     live_servers = {f"{s.host}:{s.listen_port}" for s in APP.fleet.servers}
     catalog = {str(m.model_name): str(m.model_info.get("display_name") or m.model_name) for m in APP.models}
     result.cards, result.dormant = capacity_cards(

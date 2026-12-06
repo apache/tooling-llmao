@@ -51,7 +51,7 @@ from urllib.parse import quote
 
 from box import Box
 
-from llmao.rentals import Rental, price
+from llmao.rentals import Listing, Rental, price
 
 if TYPE_CHECKING:
     import httpx
@@ -200,6 +200,13 @@ def ports_from_pod(pod: dict[str, Any]) -> tuple[Box, str]:
         except (TypeError, ValueError):
             continue
     return out, host
+
+
+async def fetch(api_key: str, *, client: httpx.AsyncClient) -> Listing:
+    """What RunPod reports about our pods, as one Listing: the provider's entry point for the ListingReader."""
+    pods = await fetch_pods(api_key, client=client)
+    hardware = await fetch_hardware(api_key, pods, client=client)
+    return Listing("RunPod", rentals_from_pods(pods, hardware=hardware))
 
 
 async def fetch_pods(api_key: str, *, client: httpx.AsyncClient) -> list[dict[str, Any]]:

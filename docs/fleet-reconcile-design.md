@@ -14,15 +14,15 @@ outcome is folded into `ARCHITECTURE.md` and `rental-lifecycle.md`.
 The seven sources are extracted. Each is a frozen snapshot beside the
 reader that produces it, and nothing below `fleet.py` imports `fleet.py`:
 
-| Source | Snapshot | Module |
-|---|---|---|
-| config.yaml rows, approvals, provider lines | `IntendedDeployment` | `intent.py` |
-| the rental's `GET /vllm/config` | `ConfigFetch` | `provisioning.py` |
-| the providers' rentals | `Rental`, `Listing` | `rentals/__init__.py` |
-| the probe of one address | `VllmProbe` | `vllm_client.py` |
-| LiteLLM's deployments | `LiteLLMDeployment`, `LiteLLMDeployments` | `proxy/deployments.py` |
-| LiteLLM's own `/health` | `LiteLLMHealth` | `proxy/deployments.py` |
-| the `/metrics` reading | `Sample` | `vllm_client.py` |
+| Source | Snapshot | Reader | Module |
+|---|---|---|---|
+| config.yaml rows, approvals, provider lines | `IntendedDeployment` | `intended_deployments()` | `intent.py` |
+| the rental's `GET /vllm/config` | `ConfigFetch` | `ProvisioningRecord` | `provisioning.py` |
+| the providers' rentals | `Rental`, `Listing` | `ListingReader` | `rentals/__init__.py` |
+| the probe of one address | `VllmProbe` | `probe()` | `vllm_client.py` |
+| LiteLLM's deployments | `LiteLLMDeployment`, `LiteLLMDeployments` | `DeploymentManager` | `proxy/deployments.py` |
+| LiteLLM's own `/health` | `LiteLLMHealth` | `DeploymentManager` | `proxy/deployments.py` |
+| the `/metrics` reading | `Sample` | `MetricsSampler` | `vllm_client.py`, `sampler.py` |
 
 `Fleet` folds them through visible `update_*` calls, and the joins are
 one rule: an observation joins by **key** when it carries one (a LiteLLM

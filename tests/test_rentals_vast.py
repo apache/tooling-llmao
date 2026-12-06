@@ -205,7 +205,7 @@ def test_refresh_uses_dotted_api_key():
 
             return _Resp()
 
-    asyncio.run(fleet.read_vast_rentals(_Client()))
+    asyncio.run(fleet.listing_reader.read(_Client()))
     # The refresh reads; the lifecycle's placement stamps the port from the rental.
     assert fleet.servers[0].public_port is None
     fleet.place_servers()

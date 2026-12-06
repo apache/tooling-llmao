@@ -297,7 +297,7 @@ def test_a_runpod_rental_is_dialed_on_the_port_its_provider_maps(caplog):
     srv = _server("203.0.113.20", 8002)
     fleet = _fleet_with_runpod([srv])
     assert srv.public_port is None
-    fleet.runpod_rentals = _reported(
+    fleet.listing_reader.listings["RunPod"] = _reported(
         _rental(2.49, provider="RunPod", id="p", host="203.0.113.20", ports={"8002": 16643})
     )
     with caplog.at_level("INFO", logger="llmao.fleet"):
@@ -307,19 +307,23 @@ def test_a_runpod_rental_is_dialed_on_the_port_its_provider_maps(caplog):
     assert "runpod: qwen3-8b on 203.0.113.20:8002 public port 16643" in caplog.text
     # Stopped: no map. The last port stands, and nothing is said.
     caplog.clear()
-    fleet.runpod_rentals = _reported(_rental(0.89, provider="RunPod", id="p", host="", status="exited"))
+    fleet.listing_reader.listings["RunPod"] = _reported(
+        _rental(0.89, provider="RunPod", id="p", host="", status="exited")
+    )
     with caplog.at_level("INFO", logger="llmao.fleet"):
         fleet.place_servers()
     assert srv.public_port == 16643
     assert "public port" not in caplog.text
     # Recreated: RunPod hands out a new port, and the report is believed.
-    fleet.runpod_rentals = _reported(
+    fleet.listing_reader.listings["RunPod"] = _reported(
         _rental(2.49, provider="RunPod", id="p", host="203.0.113.20", ports={"8002": 17001})
     )
     fleet.place_servers()
     assert srv.public_port == 17001
     # A map that knows the machine but not this listen port is a warning.
-    fleet.runpod_rentals = _reported(_rental(2.49, provider="RunPod", id="p", host="203.0.113.20", ports={"22": 10341}))
+    fleet.listing_reader.listings["RunPod"] = _reported(
+        _rental(2.49, provider="RunPod", id="p", host="203.0.113.20", ports={"22": 10341})
+    )
     with caplog.at_level("WARNING", logger="llmao.fleet"):
         fleet.place_servers()
     assert "runpod: no public port for qwen3-8b on RunPod p:8002" in caplog.text
@@ -349,11 +353,11 @@ def test_a_stopped_pod_keeps_its_server_listed_and_says_so(caplog):
     srv = _server("203.0.113.20")
     fleet = _fleet_with_runpod([srv])
     running = _rental(2.49, provider="RunPod", id="p", host="203.0.113.20")
-    fleet.runpod_rentals = _reported(running)
+    fleet.listing_reader.listings["RunPod"] = _reported(running)
     fleet.place_servers()
     assert srv.rental == running
     stopped = _rental(0.89, provider="RunPod", id="p", host="", status="exited")
-    fleet.runpod_rentals = _reported(stopped)
+    fleet.listing_reader.listings["RunPod"] = _reported(stopped)
     with caplog.at_level("INFO", logger="llmao.fleet"):
         for _ in range(UNLISTED_PASSES + 1):
             fleet.place_servers()
@@ -363,7 +367,7 @@ def test_a_stopped_pod_keeps_its_server_listed_and_says_so(caplog):
     assert caplog.text.count("exited at no address") == 1
     # Started again under a new address: still the same pod, so still listed and placed.
     moved = _rental(2.49, provider="RunPod", id="p", host="203.0.113.21")
-    fleet.runpod_rentals = _reported(moved)
+    fleet.listing_reader.listings["RunPod"] = _reported(moved)
     fleet.place_servers()
     assert srv.rental == moved
     assert srv.unlisted is False
@@ -375,7 +379,9 @@ def test_the_address_match_wins_over_the_old_pod():
     srv.rental = _rental(2.49, provider="RunPod", id="old", host="")
     fleet = _fleet_with_runpod([srv])
     new = _rental(1.0, provider="RunPod", id="new", host="203.0.113.20")
-    fleet.runpod_rentals = _reported(_rental(2.49, provider="RunPod", id="old", host="", status="exited"), new)
+    fleet.listing_reader.listings["RunPod"] = _reported(
+        _rental(2.49, provider="RunPod", id="old", host="", status="exited"), new
+    )
     fleet.place_servers()
     assert srv.rental == new
 
@@ -404,11 +410,13 @@ def test_the_runpod_report_is_read_into_the_fleet_and_placed_on_the_next_pass():
 
     async def read():
         async with httpx.AsyncClient(transport=httpx.MockTransport(_runpod_v2("203.0.113.20"))) as client:
-            await fleet.read_runpod_rentals(client)
+            await fleet.listing_reader.read(client)
 
     asyncio.run(read())
-    assert fleet.runpod_rentals.provider == "RunPod"
-    assert fleet.runpod_rentals.by_id["p"].host == "203.0.113.20", "the address comes from the pod's own GET"
+    assert fleet.listing_reader.listings["RunPod"].provider == "RunPod"
+    assert fleet.listing_reader.listings["RunPod"].by_id["p"].host == "203.0.113.20", (
+        "the address comes from the pod's own GET"
+    )
     assert srv.rental is None, "the runner only reads; the lifecycle places"
     fleet.place_servers()
     assert srv.rental_usd_per_hour == 2.49
@@ -430,13 +438,14 @@ def test_the_runner_reads_both_providers_on_its_first_pass():
 
     async def read_vast(client):
         calls.append("Vast")
+        return _reported()
 
     async def read_runpod(client):
         calls.append("RunPod")
         raise asyncio.CancelledError
 
-    fleet.read_vast_rentals = read_vast
-    fleet.read_runpod_rentals = read_runpod
+    fleet.listing_reader.providers["Vast"] = read_vast
+    fleet.listing_reader.providers["RunPod"] = read_runpod
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(fleet.run_rentals())
     assert calls == ["Vast", "RunPod"]
@@ -450,14 +459,14 @@ def test_one_provider_failing_to_answer_leaves_the_other_read(caplog):
         raise httpx.ConnectError("vast is down")
 
     async def read_runpod(client):
-        fleet.runpod_rentals = _reported()
+        return _reported()
 
-    fleet.read_vast_rentals = read_vast
-    fleet.read_runpod_rentals = read_runpod
+    fleet.listing_reader.providers["Vast"] = read_vast
+    fleet.listing_reader.providers["RunPod"] = read_runpod
     with caplog.at_level(logging.WARNING):
-        asyncio.run(fleet.read_rentals(None))
-    assert fleet.vast_rentals is None, "the outage leaves the last set, here none"
-    assert fleet.runpod_rentals is not None
+        asyncio.run(fleet.listing_reader.read(None))
+    assert fleet.listing_reader.listings["Vast"] is None, "the outage leaves the last set, here none"
+    assert fleet.listing_reader.listings["RunPod"] is not None
     assert "the Vast rentals could not be read" in caplog.text
 
 
@@ -473,14 +482,14 @@ def test_the_first_lifecycle_pass_waits_for_the_first_listing_read(monkeypatch):
 
     async def read_rentals(client):
         order.append("read")
-        fleet.vast_rentals = _reported()
-        fleet.runpod_rentals = _reported()
+        fleet.listing_reader.listings["Vast"] = _reported()
+        fleet.listing_reader.listings["RunPod"] = _reported()
 
     async def probe_all(*, client=None, now=None):
         order.append("probe")
         raise asyncio.CancelledError
 
-    fleet.read_rentals = read_rentals
+    fleet.listing_reader.read = read_rentals
     fleet.probe_all = probe_all
     monkeypatch.setattr(llmao.fleet, "RENTALS_INTERVAL_S", 3600)
 
@@ -505,8 +514,8 @@ def test_a_host_no_provider_reports_is_unlisted_and_said_once(caplog):
     gone, here = _server("203.0.113.30"), _server("203.0.113.20")
     gone.rental = _rental(0.22)
     fleet = _fleet_renting_from_both([gone, here])
-    fleet.vast_rentals = _reported()
-    fleet.runpod_rentals = _reported(_rental(2.49, provider="RunPod", id="p", host="203.0.113.20"))
+    fleet.listing_reader.listings["Vast"] = _reported()
+    fleet.listing_reader.listings["RunPod"] = _reported(_rental(2.49, provider="RunPod", id="p", host="203.0.113.20"))
     with caplog.at_level("INFO", logger="llmao.fleet"):
         for _ in range(UNLISTED_PASSES + 1):
             fleet.place_servers()
@@ -515,7 +524,7 @@ def test_a_host_no_provider_reports_is_unlisted_and_said_once(caplog):
     assert gone.rental is None
     assert caplog.text.count("no provider lists 203.0.113.30") == 1
     # Reported again: said once, and placed.
-    fleet.vast_rentals = _reported(_rental(0.22, host="203.0.113.30"))
+    fleet.listing_reader.listings["Vast"] = _reported(_rental(0.22, host="203.0.113.30"))
     with caplog.at_level("INFO", logger="llmao.fleet"):
         fleet.place_servers()
     assert gone.unlisted is False
@@ -532,7 +541,7 @@ def test_a_host_no_listing_has_ever_named_is_unlisted_once_the_passes_run():
     """
     never = _server("203.0.113.40")
     fleet = Fleet(Box(providers=Box(vast=Box(api_key="v"))), [never])
-    fleet.vast_rentals = _reported()
+    fleet.listing_reader.listings["Vast"] = _reported()
     for _ in range(UNLISTED_PASSES - 1):
         fleet.place_servers()
     assert never.unlisted is False
@@ -551,19 +560,19 @@ def test_a_provisioning_gap_shorter_than_the_threshold_is_not_a_dead_rental():
     pod = _server("203.0.113.50")
     fleet = _fleet_renting_from_both([pod])
     reported = _reported(_rental(2.49, provider="RunPod", id="p", host="203.0.113.50"))
-    fleet.vast_rentals, fleet.runpod_rentals = _reported(), reported
+    fleet.listing_reader.listings["Vast"], fleet.listing_reader.listings["RunPod"] = _reported(), reported
     fleet.place_servers()
     assert pod.unlisted is False
     # Absent, but for fewer passes than the threshold.
-    fleet.runpod_rentals = _reported(provider="RunPod")
+    fleet.listing_reader.listings["RunPod"] = _reported(provider="RunPod")
     for _ in range(UNLISTED_PASSES - 1):
         fleet.place_servers()
     assert pod.unlisted is False, "a provisioning gap is not a dead rental"
     # Back in the report: the count resets, so a flapping host never flips.
-    fleet.runpod_rentals = reported
+    fleet.listing_reader.listings["RunPod"] = reported
     fleet.place_servers()
     assert pod.unlisted is False
-    fleet.runpod_rentals = _reported(provider="RunPod")
+    fleet.listing_reader.listings["RunPod"] = _reported(provider="RunPod")
     for _ in range(UNLISTED_PASSES - 1):
         fleet.place_servers()
     assert pod.unlisted is False, "the count must reset on a sighting"
@@ -572,7 +581,7 @@ def test_a_provisioning_gap_shorter_than_the_threshold_is_not_a_dead_rental():
 def test_nothing_is_concluded_until_every_provider_has_answered():
     srv = _server("203.0.113.30")
     fleet = _fleet_renting_from_both([srv])
-    fleet.vast_rentals = _reported()  # Vast answered; RunPod not yet
+    fleet.listing_reader.listings["Vast"] = _reported()  # Vast answered; RunPod not yet
     fleet.place_servers()
     assert srv.unlisted is False
     # A fleet that rents from nobody (a local one) has nothing unlisted.
@@ -588,8 +597,8 @@ def test_a_stale_listing_concludes_nothing_about_the_hosts_it_lacks():
     absent = _server("203.0.113.31")
     fleet = _fleet_renting_from_both([on_old, absent])
     old = time.time() - llmao.fleet.STALE_LISTING_PASSES * llmao.fleet.RENTALS_INTERVAL_S - 1
-    fleet.vast_rentals = _reported()
-    fleet.runpod_rentals = Listing(
+    fleet.listing_reader.listings["Vast"] = _reported()
+    fleet.listing_reader.listings["RunPod"] = Listing(
         "RunPod", Box(p=_rental(2.49, provider="RunPod", id="p", host="203.0.113.30")), fetched_at=old
     )
     for _ in range(UNLISTED_PASSES + 1):
@@ -602,14 +611,14 @@ def test_listings_say_each_providers_age_staleness_and_last_error(caplog):
     now = 1_000_000.0
     fleet = _fleet_renting_from_both([_server("203.0.113.30")])
     # Configured, never read: stale, "never".
-    assert [(li.provider, li.ago, li.stale, li.error) for li in fleet.listings(now=now)] == [
+    assert [(li.provider, li.ago, li.stale, li.error) for li in fleet.listing_reader.freshness(now=now)] == [
         ("Vast", "never", True, ""),
         ("RunPod", "never", True, ""),
     ]
-    fleet.vast_rentals = Listing("Vast", fetched_at=now - 32)
+    fleet.listing_reader.listings["Vast"] = Listing("Vast", fetched_at=now - 32)
     limit = llmao.fleet.STALE_LISTING_PASSES * llmao.fleet.RENTALS_INTERVAL_S
-    fleet.runpod_rentals = Listing("RunPod", fetched_at=now - limit - 1)
-    vast, runpod = fleet.listings(now=now)
+    fleet.listing_reader.listings["RunPod"] = Listing("RunPod", fetched_at=now - limit - 1)
+    vast, runpod = fleet.listing_reader.freshness(now=now)
     assert (vast.ago, vast.stale) == ("32s ago", False)
     assert runpod.stale is True
     # A read that fails leaves its reason beside the age, logged once per run of failures; a read that
@@ -618,26 +627,27 @@ def test_listings_say_each_providers_age_staleness_and_last_error(caplog):
 
     async def read_vast(client):
         calls.append("Vast")
+        return _reported()
 
     async def read_runpod(client):
         raise httpx.ConnectError("name resolution failed")
 
-    fleet.read_vast_rentals = read_vast
-    fleet.read_runpod_rentals = read_runpod
+    fleet.listing_reader.providers["Vast"] = read_vast
+    fleet.listing_reader.providers["RunPod"] = read_runpod
     with caplog.at_level(logging.WARNING):
-        asyncio.run(fleet.read_rentals(None))
-        asyncio.run(fleet.read_rentals(None))
+        asyncio.run(fleet.listing_reader.read(None))
+        asyncio.run(fleet.listing_reader.read(None))
     assert caplog.text.count("the RunPod rentals could not be read") == 1
-    assert fleet.listings(now=now)[1].error == "ConnectError: name resolution failed"
+    assert fleet.listing_reader.freshness(now=now)[1].error == "ConnectError: name resolution failed"
 
     async def read_runpod_ok(client):
-        fleet.runpod_rentals = Listing("RunPod", fetched_at=now)
+        return Listing("RunPod", fetched_at=now)
 
-    fleet.read_runpod_rentals = read_runpod_ok
-    asyncio.run(fleet.read_rentals(None))
-    assert fleet.listings(now=now)[1] == Box(provider="RunPod", ago="0s ago", stale=False, error="")
+    fleet.listing_reader.providers["RunPod"] = read_runpod_ok
+    asyncio.run(fleet.listing_reader.read(None))
+    assert fleet.listing_reader.freshness(now=now)[1] == Box(provider="RunPod", ago="0s ago", stale=False, error="")
     # A fleet that rents from nobody lists nothing.
-    assert Fleet(Box(), []).listings() == []
+    assert Fleet(Box(), []).listing_reader.freshness() == []
 
 
 def test_each_row_carries_its_servers_share_of_the_machine():

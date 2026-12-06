@@ -235,8 +235,8 @@ def _rental(host="198.51.100.8", *, provider="Vast", id="1", status="running", p
 
 
 def _discover(fleet, handler, *, vast=(), runpod=()):
-    fleet.vast_rentals = Listing("Vast", {r.id: r for r in vast})
-    fleet.runpod_rentals = Listing("RunPod", {r.id: r for r in runpod}) if runpod else None
+    fleet.listing_reader.listings["Vast"] = Listing("Vast", {r.id: r for r in vast})
+    fleet.listing_reader.listings["RunPod"] = Listing("RunPod", {r.id: r for r in runpod}) if runpod else None
 
     async def run():
         async with _client(handler) as client:

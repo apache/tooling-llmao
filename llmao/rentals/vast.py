@@ -28,7 +28,7 @@ from typing import TYPE_CHECKING, Any
 
 from box import Box
 
-from llmao.rentals import Rental, price
+from llmao.rentals import Listing, Rental, price
 
 if TYPE_CHECKING:
     import httpx
@@ -138,6 +138,11 @@ def _gb(value: Any) -> float | None:
     """A size Vast reports in GB, to one decimal (79.99999999999997 is 80), or None."""
     gb = price(value)
     return gb and round(gb, 1)
+
+
+async def fetch(api_key: str, *, client: httpx.AsyncClient) -> Listing:
+    """What Vast reports about our instances, as one Listing: the provider's entry point for the ListingReader."""
+    return Listing("Vast", rentals_from_body(await fetch_instances(api_key, client=client)))
 
 
 async def fetch_instances(api_key: str, *, client: httpx.AsyncClient) -> Any:

@@ -659,9 +659,10 @@ def test_the_fleet_is_ready_after_its_first_pass_even_a_failed_one():
     fleet = Fleet(Box(fleet=Box(FLEET_KNOBS)), [])
 
     async def fail(*_args, **_kwargs):
-        raise RuntimeError("Vast API unreachable")
+        raise RuntimeError("the probe failed")
 
-    fleet.read_vast_rentals = fail
+    # This fleet rents from nobody, so there is no listing read to fail; the
+    # first pass fails at the probe.
     fleet.probe_all = fail
 
     async def scenario():

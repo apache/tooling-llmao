@@ -421,7 +421,7 @@ def test_a_stamped_orphan_offers_remove_from_litellm_only_even_on_a_listed_host(
         name="1",
         status="running",
     )
-    fleet.vast_rentals = Listing("vast", by_id={"1": rental})
+    fleet.listing_reader.listings["Vast"] = Listing("vast", by_id={"1": rental})
     (item,) = pages.attention_items(fleet)
     assert [a.label for a in item.actions] == ["Remove from LiteLLM"]
     assert all(a.host != "198.51.100.9" or a.kind == "remove" for a in item.actions), "never an Approve by address"
@@ -847,7 +847,9 @@ def test_a_host_no_provider_lists_says_so_differently_when_a_listing_is_stale():
     pages = _app()
     lost = _server("gemma", host="203.0.113.103")
     fleet = _fleet(lost)
-    fleet.listings = lambda now=None: [Box(provider="RunPod", ago="26h ago", stale=True, error="HTTP 404")]
+    fleet.listing_reader.freshness = lambda now=None: [
+        Box(provider="RunPod", ago="26h ago", stale=True, error="HTTP 404")
+    ]
     out = _render(pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True), admin=True)
     assert "location unknown: a listing is stale (RunPod last read 26h ago)" in out
     assert "no provider lists this host" not in out
