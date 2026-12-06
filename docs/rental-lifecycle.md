@@ -28,7 +28,7 @@ Everything the lifecycle reads, and where it comes from.
 | `last_ok`, `fails` | each probe | When `/health` last passed, and the consecutive failures since. |
 | `key_rejected`, `rejected_passes` | `/v1/models` with the working key, asked only when `/health` passed | `True` on a 401. The passes count runs while refused; a 200 or a failed probe resets it. |
 | `litellm`, `litellm_health` | the LiteLLM deployments read (`Fleet.update_litellm_deployments`) and LiteLLM's own `/health` read (`Fleet.update_litellm_health`) | The deployments LiteLLM has under this one's key, its stamp (`in_litellm` is read off them; more than one is duplicates), and LiteLLM's last verdict on it with its time. |
-| `unlisted` | `Fleet.place_servers`, from the Vast and RunPod listings | Host-level: every configured provider has answered and none names this host, for `UNLISTED_PASSES` passes running. |
+| `unlisted` | `Fleet.place_servers`, from the providers' listings (Vast, RunPod, Hetzner) | Host-level: every configured provider has answered and none names this host, for `UNLISTED_PASSES` passes running. |
 
 The clocks: `health_interval_s` (45 s between passes), `health_grace_s`
 (1800 s, the loading window), `health_fail_threshold` (3, both the

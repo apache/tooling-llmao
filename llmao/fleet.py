@@ -63,6 +63,7 @@ from llmao.intent import (
     Approval,
     IntendedDeployment,
     gpu_host_api_key,
+    hetzner_products,
     host_intents,
     intended_deployments,
     parse_host_row,
@@ -72,7 +73,7 @@ from llmao.intent import (
 from llmao.models import VllmRecipe, validate_models, warn_deprecated
 from llmao.provisioning import ConfigFetch, ProvisioningRecord
 from llmao.reconcile import DeploymentKey, norm_base, normalize_peer_ip
-from llmao.rentals import Listing, ListingReader, Rental, match_rental, runpod, vast
+from llmao.rentals import Listing, ListingReader, Rental, hetzner, match_rental, runpod, vast
 from llmao.vllm_client import VllmProbe, probe
 
 if TYPE_CHECKING:
@@ -103,15 +104,19 @@ FIRST_RENTALS_WAIT_S = 30.0
 
 # The providers we rent from, in the order their listings are read and
 # shown: the name a Listing carries, and the module that fetches it.
-PROVIDERS = (("Vast", vast), ("RunPod", runpod))
+PROVIDERS = (("Vast", vast), ("RunPod", runpod), ("Hetzner", hetzner))
 
 
-def _listing_reader(keys: dict[str, str]) -> ListingReader:
+def _listing_reader(keys: dict[str, str], *, products: Box) -> ListingReader:
     """The reader for the providers with a key in ``keys`` (provider name to API key, "" for none).
 
-    Empty, and false, for a fleet that rents from nobody.
+    ``products`` is Hetzner's product table (intent.hetzner_products), the
+    one provider whose fetch takes more than its key. Empty, and false,
+    for a fleet that rents from nobody.
     """
     providers = {name: functools.partial(module.fetch, keys[name]) for name, module in PROVIDERS if keys.get(name)}
+    if "Hetzner" in providers:
+        providers["Hetzner"] = functools.partial(hetzner.fetch, keys["Hetzner"], products=products)
     return ListingReader(providers, stale_after_s=STALE_LISTING_PASSES * RENTALS_INTERVAL_S)
 
 
@@ -430,7 +435,8 @@ class Fleet:
         # by run_rentals, the one place the providers are asked; the
         # lifecycle applies the latest listings it finds there.
         self.listing_reader = _listing_reader(
-            {name: cfg and gpu_host_api_key(cfg, name.lower()) for name, _ in PROVIDERS}
+            {name: cfg and gpu_host_api_key(cfg, name.lower()) for name, _ in PROVIDERS},
+            products=(cfg and hetzner_products(cfg)) or Box(),
         )
         # Set once run_rentals has made its first read, answered or not. The
         # first lifecycle pass waits for it (FIRST_RENTALS_WAIT_S at most).

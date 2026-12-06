@@ -72,14 +72,22 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
+from box import Box
+
 from llmao.models import VllmRecipe
 from llmao.reconcile import DeploymentKey, deployment_key, normalize_peer_ip
 
 _LOGGER = logging.getLogger(__name__)
 
-# The GPU hosts llmao has an API client for. An account under one of these
-# names rents machines; any other name is a model provider.
-GPU_HOSTS = ("vast", "runpod")
+# The GPU hosts llmao has an API client for (llmao/rentals). An account under
+# one of these names rents machines; any other name is a model provider.
+GPU_HOSTS = ("vast", "runpod", "hetzner")
+
+# What a GPU host's account may hold beside api_key. Hetzner's listing names
+# a product and nothing of its hardware or price, and the account holds boxes
+# that are not the fleet's, so its account carries the table of the products
+# we serve from (rentals/hetzner.py, hetzner_products).
+GPU_HOST_SETTINGS = {"hetzner": ("products",)}
 
 # The three container ports a rental's template exposes for vLLM, in order (the
 # Vast template and the RunPod image alike). A rental does not get a fourth. A
@@ -323,6 +331,17 @@ def gpu_host_api_key(cfg: Any, name: str) -> str:
     return str(old.get("api_key") or "").strip() if isinstance(old, dict) else ""
 
 
+def hetzner_products(cfg: Any) -> Box:
+    """config.yaml providers.hetzner.products: product name → its hardware and price, empty when not given.
+
+    Each entry is what Robot's listing lacks for one product we rent
+    (``gpu``, ``gpus``, ``vram_gb``, ``disk_gb``, ``eur_per_month``);
+    rentals/hetzner.py reads it. Assumes validate_providers ran.
+    """
+    entry = (cfg.get("providers") or {}).get("hetzner") or {}
+    return Box(entry.get("products") or {})
+
+
 def provider_intent(provider: str, model_name: str, litellm_model: str, api_base: str) -> IntendedDeployment:
     """One model served through one provider account."""
     return IntendedDeployment(
@@ -408,9 +427,12 @@ def validate_providers(cfg: Any, models: list) -> None:
             raise ValueError(f"{where}.api_key is required")
         if name in GPU_HOSTS:
             # A GPU host rents machines; it serves no model by itself.
-            extra = sorted(k for k in entry if k != "api_key")
+            allowed = ("api_key", *GPU_HOST_SETTINGS.get(name, ()))
+            extra = sorted(k for k in entry if k not in allowed)
             if extra:
-                raise ValueError(f"{where} is a GPU host and takes only api_key, not {', '.join(extra)}")
+                raise ValueError(f"{where} is a GPU host and takes only {', '.join(allowed)}, not {', '.join(extra)}")
+            if name == "hetzner":
+                _validate_hetzner(where, key, entry.get("products"))
             continue
         base = urlparse(str(entry.get("api_base") or "").strip())
         if base.scheme not in ("http", "https") or not base.netloc:
@@ -423,3 +445,21 @@ def validate_providers(cfg: Any, models: list) -> None:
                 raise ValueError(f"{where}.models: {model_name} is not in models.yaml")
             if not str(litellm_model or "").strip():
                 raise ValueError(f"{where}.models.{model_name} needs the provider's model, e.g. xai/grok-4")
+
+
+def _validate_hetzner(where: str, key: str, products: Any) -> None:
+    """Robot takes a webservice user and password, not a token; the product table says what we serve from.
+
+    The table is required: without it no Hetzner server is a fleet rental
+    (rentals/hetzner.py), so an account with none configured is a mistake.
+    """
+    user, sep, password = key.partition(":")
+    if not sep or not user or not password:
+        raise ValueError(
+            f"{where}.api_key must be the Robot webservice user and its password as user:password, quoted "
+            "(the user starts with #); a Hetzner Cloud API token cannot list dedicated servers"
+        )
+    if not isinstance(products, dict) or not products or not all(isinstance(e, dict) for e in products.values()):
+        raise ValueError(
+            f"{where}.products must map each product we serve from (GEX63) to its gpu, vram_gb, disk_gb, eur_per_month"
+        )

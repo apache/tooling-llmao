@@ -173,8 +173,14 @@ site_admins: []
 # Not included by litellm.yaml. Relative to app root.
 models_path: models.yaml
 
-# Accounts we pay. vast and runpod are GPU hosts: they rent the machines, and
-# take only api_key (llmao reads their APIs for port mappings and prices).
+# Accounts we pay. vast, runpod and hetzner are GPU hosts: they rent the
+# machines, and take only api_key (llmao reads their APIs for port mappings
+# and prices). hetzner's api_key is a Robot webservice user and its password
+# as user:password, quoted because the user starts with #; its listing names
+# only a product, so hetzner also requires `products`: the hardware and
+# monthly EUR price of each product we serve from. A Hetzner server of any
+# other product (a box rented for another service) is not a fleet rental
+# (llmao/rentals/hetzner.py).
 # Any other name is a model provider. Each line under its `models` is one
 # deployment: a model_name from models.yaml, and the provider's model as
 # LiteLLM names it. The same model can be listed under several providers, and
@@ -188,6 +194,15 @@ models_path: models.yaml
 #     api_key: CHANGE_ME_VAST_API_KEY
 #   runpod:
 #     api_key: CHANGE_ME_RUNPOD_API_KEY
+#   hetzner:
+#     api_key: "#ws+CHANGE_ME:CHANGE_ME_ROBOT_WEBSERVICE_PASSWORD"
+#     products:
+#       GEX63:
+#         gpu: RTX PRO 6000 Blackwell
+#         gpus: 1
+#         vram_gb: 96
+#         disk_gb: 1920
+#         eur_per_month: 999
 #   xai:
 #     api_key: CHANGE_ME_XAI_API_KEY
 #     api_base: https://api.x.ai/v1
