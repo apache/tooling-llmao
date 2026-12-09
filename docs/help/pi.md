@@ -4,7 +4,7 @@ This connects the [Pi coding agent](https://pi.dev) to Apache LLMAO. You need Pi
 
 There are two ways to set it up. Pick one, not both: they each add a provider called `llmao`.
 
-- **With the ASF extension.** Pi asks the gateway which models your token can use and what each can do, so there is nothing to keep up to date, and models that support thinking levels offer them. The extension is a few hundred lines of code kept in this service's own repository, [`clients/pi`](https://github.com/apache/tooling-llmao/tree/main/clients/pi), and installed straight from there; nothing comes from npm.
+- **With the ASF extension.** Pi asks the gateway which models your token can use and what each can do, so there is no model list to keep up to date, and models that support thinking levels offer them. The extension is a few hundred lines of code kept in this service's own repository, [`clients/pi`](https://github.com/apache/tooling-llmao/tree/main/clients/pi), and installed straight from there; nothing comes from npm.
 - **Without it.** You list the models yourself in Pi's own config file. No code of ours runs in Pi, but thinking is only on or off, and the list is yours to update when the models change.
 
 ## With the extension
@@ -15,7 +15,9 @@ Install it:
 pi install git:github.com/apache/tooling-llmao@main
 ```
 
-Then start Pi and, inside Pi, type its `/login` command. This is Pi's own sign-in, not a page on this site. Choose **Apache LLMAO** and paste your personal access token. Pi keeps the token in its own credential store, so it is not written to your shell history or to a file of yours.
+Then start Pi and type `/login`. This is Pi's own sign-in command, not a page on this site. Choose **Sign in with an API key**, then **Apache LLMAO**, and paste your personal access token. Pi saves it in `~/.pi/agent/auth.json`, its own credential file, so it never passes through your shell history.
+
+Pi may then say that no default model is configured for provider "llmao". That is expected, not a failure: Pi picks a model after sign-in only for providers it ships with.
 
 Run `/model` and pick one under **llmao**. Only the models your token can use are listed, with their real context windows and image support. The [Models page](/models) says what each is good for.
 
@@ -25,7 +27,13 @@ Run `/model` and pick one under **llmao**. Only the models your token can use ar
 - Models that can only think or not, such as `gemma4-26b`, show **off** and **medium**, where medium means on.
 - **off** switches thinking off on every model, which makes it answer sooner.
 
-Pi updates the extension each time it starts, and refreshes the model list at startup, when you open `/model`, and after `/login`. A new or changed model appears without you doing anything. `pi update --models` does not refresh this list; open `/model` instead.
+Pi refreshes the model list at startup, when you open `/model`, and after `/login`, so a new or changed model appears without you doing anything. `pi update --models` does not refresh this list; open `/model` instead.
+
+The extension itself changes rarely. To bring it up to date:
+
+```shell
+pi update --extensions
+```
 
 ## Without the extension
 
@@ -77,7 +85,14 @@ The models change. The [Models page](/models) is the current list: add a line fo
 
 ## If you set Pi up before
 
-Earlier instructions used the `pi-localllm-provider` extension. If you set that up, remove its server so each model appears once: in Pi, run `/localllm` and delete the server for `llm.apache.org`.
+Earlier instructions used the `pi-localllm-provider` extension. Its models show in `/model` tagged `[localllm-llmao]`, and with a 33k window. If you set it up, remove it so each model appears once, in this order:
+
+1. In Pi, run `/localllm`, choose the server for `llm.apache.org`, and choose **Remove this server**. On Linux that extension saved your token in plain text in `~/.pi/agent/settings.json`, and removing the server deletes it.
+2. Then uninstall the extension:
+
+```shell
+pi remove npm:pi-localllm-provider
+```
 
 ## If it does not work
 
