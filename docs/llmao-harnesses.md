@@ -22,13 +22,14 @@ those were `qwen3.8-27b`, `gemma4-26b` and `qwen3-8b`; the current list is
 ## What the egress does that a manual setup does not
 
 The gateway route is not a plain forward. Four things happen in the egress
-(`crates/egress/src/lib.rs`, `Destination`), and a harness that relied on one of them
-behaves differently by hand:
+(`crates/egress/src/lib.rs`, `Destination`). The gateway now does the first two for every
+client (`tests/test_request_shapes.py` pins both); a harness that relied on one of the
+other two behaves differently by hand:
 
 | Rewrite | Affects | Without it |
 |---|---|---|
-| a `system`-role message in `messages` is folded into `system` | Claude Code | the Qwen chat template refuses the request: `System message must be at the beginning` |
-| a `functionResponse` in a `model` turn is moved to a `user` turn | Antigravity, Gemini CLI | LiteLLM's Gemini adapter drops the tool result and the model answers without it |
+| a `system`-role message in `messages` is folded into `system` | Claude Code | nothing now: the gateway turns such a message into a user message itself (LiteLLM 1.105), which the Qwen chat template accepts |
+| a `functionResponse` in a `model` turn is moved to a `user` turn | Antigravity, Gemini CLI | nothing now: the gateway's `gemini_tool_turns` hook makes the same move |
 | output tokens asked for are capped at 32768 | Muse Code | Muse asks for 128k, which a 131k-context model refuses once the prompt is counted |
 | `GET /muse-code/models` at the origin is answered from `/v1/models` | Muse Code | the gateway has no such path, and Muse's first call fails |
 
@@ -231,9 +232,8 @@ export GEMINI_API_KEY="$LLMAO_KEY"
 gemini -m "$MODEL"
 ```
 
-Untried by hand: Gemini CLI sends the key as `x-goog-api-key`, not a bearer. And the
-launcher applies the `functionResponse` fold on this route; that the proven run needed it
-for Gemini CLI, as it does for Antigravity, is not established.
+Untried by hand: Gemini CLI sends the key as `x-goog-api-key`, not a bearer. The
+`functionResponse` move the launcher made on this route is now done at the gateway.
 
 ## Antigravity CLI (`agy`)
 
@@ -250,9 +250,8 @@ agy --model "gemini-api://$MODEL"
 ```
 
 A model outside Google's catalog is named `gemini-api://<model>`, which agy sends as
-`v1beta/models/<model>`. Caveats: the key travels as `x-goog-api-key`, untried by hand;
-and without the `functionResponse` fold a tool's result is dropped, so expect a one-shot
-answer to work and a tool call not to.
+`v1beta/models/<model>`. Caveat: the key travels as `x-goog-api-key`, untried by hand.
+The `functionResponse` move that tool calls need is done at the gateway.
 
 ## Muse Code (`muse`)
 
