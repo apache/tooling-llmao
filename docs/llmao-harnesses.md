@@ -185,25 +185,37 @@ Only API-key inference reads `GROK_XAI_API_BASE_URL`; a stored `~/.grok/auth.jso
 
 ## pi
 
-A provider of its own in `~/.pi/agent/models.json`, on chat completions, with the model
-listed; pi offers only the models its providers list, so a run names one:
-
-```json
-{
-  "providers": {
-    "llmao": {
-      "baseUrl": "https://llm.apache.org/v1",
-      "api": "openai-completions",
-      "apiKey": "<your PAT>",
-      "models": [{ "id": "qwen3.8-27b", "name": "qwen3.8-27b" }]
-    }
-  }
-}
-```
+Through the extension in this repository (`clients/pi/`, loaded from the root
+`package.json`), not a hand-written `models.json`:
 
 ```sh
+pi install git:github.com/apache/tooling-llmao@main
+# then, in pi: /login, choose Apache LLMAO, paste the PAT
 pi --model "llmao/$MODEL"
 ```
+
+It reads the gateway the way Governor does (Governor's `config/llmao`): `/v1/models` with
+the PAT decides what is offered, the portal's public `/models.json` describes it, and a
+model's window is the smaller of the two. pi refreshes the list in the background at
+interactive startup, when `/model` opens and after `/login`, and keeps the last one for
+`pi -p` and offline use; `pi update --models` does not load extensions, so it does not.
+
+A hand-written provider cannot do this, for three reasons that are pi's design rather than
+its version. `/v1/models` carries no thinking signal and its window field is one pi does
+not read, so a listed model shows as non-thinking at 32,768. Neither pi nor the
+pi-localllm-provider extension will send a thinking parameter to an unrecognised
+OpenAI-compatible URL without evidence. And pi's `"qwen"` thinking format puts
+`enable_thinking` at the top level, where vLLM does not read it.
+
+Thinking is switched as Governor switches it, with `chat_template_kwargs.enable_thinking`.
+A model whose catalog entry lists `reasoning_effort_levels` offers exactly those levels and
+also gets the chosen one as a top-level `reasoning_effort`, added in `before_provider_request`
+because pi's chat-template format sends only the kwargs; every other level is hidden, so
+`high` is never sent to a model that refuses it. A model without levels is off/on.
+
+The PAT goes through pi's `/login` into its credential store: no export, no file of ours.
+One provider holds one credential, so a second key would need a second provider -- moot
+while a key reaches every model its project can, which is the case today.
 
 ## Gemini CLI
 
@@ -268,7 +280,7 @@ Not possible: Copilot CLI has no base-URL override and talks only to GitHub.
 | Qwen Code | `https://llm.apache.org/v1` | `OPENAI_API_KEY` | `-m` |
 | OpenCode | `https://llm.apache.org/v1`, `@opencode/ai/providers/openai-compatible` | `/connect` only, never from the file | `llmao/<model>`, declared |
 | Grok Build | `https://llm.apache.org/v1`, `chat_completions` | `api_key` / `XAI_API_KEY` | `[model.<id>]`, `-m <id>` |
-| pi | `https://llm.apache.org/v1`, `openai-completions` | `apiKey` in `models.json` | `llmao/<model>`, listed |
+| pi | the extension in `clients/pi/`, from the catalog | `/login` | `llmao/<model>`, discovered |
 | Gemini CLI | `https://llm.apache.org` | `GEMINI_API_KEY` | `-m` |
 | Antigravity | `https://llm.apache.org` | `GEMINI_API_KEY` | `gemini-api://<model>` |
 | Muse Code | `https://llm.apache.org/v1` | `META_API_KEY` | needs the egress |
