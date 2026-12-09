@@ -203,6 +203,7 @@ _CATALOG_FIELDS = (
     "supports_thinking",
     "thinks_by_default",
     "reasoning_effort_levels",
+    "tool_use",
     "license",
     "openness",
 )

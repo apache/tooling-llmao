@@ -71,7 +71,7 @@ from llmao.fleet import (
     orphan_refusal,
     remove_refusal,
 )
-from llmao.models import VllmRecipe, model_available_for, model_in_service, ux_models
+from llmao.models import VllmRecipe, catalog, model_available_for, model_in_service, ux_models
 from llmao.planning import Advisor, days_to_read, summarise_capacity, summarise_demand, summarise_spend
 from llmao.prompt_log import log_dir
 from llmao.proxy.client import (
@@ -448,21 +448,75 @@ def _help_title(text: str, slug: str) -> str:
 
 
 # A help file that uses any of these is run through EZT first, with uid,
-# repo and commit as its data. basic_info() is not handed to an article:
-# this small context is all a page gets.
-_HELP_EZT_MARKS = ("[if-any ", "[repo]", "[commit]")
+# repo, commit and models as its data. basic_info() is not handed to an
+# article: this small context is all a page gets.
+_HELP_EZT_MARKS = ("[if-any ", "[repo]", "[commit]", "[for models]")
+
+# A harness's own system prompt and tool list run to several thousand
+# tokens, so a model with less context than this is no use in one, and the
+# config blocks leave it out (trashpanda, at 512, is a completion model).
+HELP_MIN_CONTEXT = 32768
+
+# Output ceiling for a config block: what a 131k model can give and still
+# leave room for the prompt, or a fifth of a smaller window. The same rule
+# as the Pi extension's (clients/pi/catalog.js, outputCeiling).
+_LARGE_WINDOW = 65536
+_LARGE_OUTPUT = 32768
+
+# Enough models in a config block to show its shape; the Models page lists
+# the rest.
+HELP_MODEL_COUNT = 2
+
+
+def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list:
+    """The models a help page's config blocks show: a few, to give the shape.
+
+    From the same catalog GET /models.json serves, so a page and the Pi
+    extension describe a model alike. With ``fleet``, only models serving
+    right now, as the Models page reckons it, so a copied block works as
+    pasted; the Models page has the rest. A model checked with tool calls
+    comes first, as every harness here is an agent and the first is the
+    default. When nothing is serving, the catalog's own first models still
+    show the shape.
+    """
+    candidates = []
+    for m in catalog(models):
+        window = m.get("context_window")
+        if not isinstance(window, int) or window < HELP_MIN_CONTEXT:
+            continue
+        candidates.append(m)
+    candidates.sort(key=lambda m: not m.get("tool_use"))  # stable: models.yaml order otherwise
+    if fleet is not None:
+        serving = [m for m in candidates if model_serving(fleet, m)]
+        candidates = serving or candidates
+    rows = []
+    for m in candidates[:count]:
+        window = m["context_window"]
+        rows.append(
+            Box(
+                id=m["model_name"],
+                name=m.get("display_name") or m["model_name"],
+                context=window,
+                output=_LARGE_OUTPUT if window >= _LARGE_WINDOW else window // 5,
+                vision=ezt.boolean("vision" in str(m.get("modality") or "")),
+                tools=ezt.boolean(bool(m.get("tool_use"))),
+            )
+        )
+    return rows
+
 
 # Help pages that are not guides: linked from elsewhere, not listed in the nav.
 HELP_UNLISTED = ("faq", "terms")
 
 
-def help_article(slug: str, directory: pathlib.Path | None = None, uid=None):
+def help_article(slug: str, directory: pathlib.Path | None = None, uid=None, models=()):
     """One help article, or None when the slug is not a file in the directory.
 
     Raw HTML in the markdown is left intact. The files are committed here.
     A file that contains one of ``_HELP_EZT_MARKS`` is EZT first, with
-    ``uid`` (from ``basic_info``, None when nobody is signed in), ``repo``
-    and ``commit``. A literal ``[`` in that file is written ``[[]]``.
+    ``uid`` (from ``basic_info``, None when nobody is signed in), ``repo``,
+    ``commit`` and ``models`` (``help_models``). A literal ``[`` in that
+    file is written ``[[]``.
     """
     if not _HELP_SLUG.fullmatch(slug):
         return None
@@ -476,7 +530,7 @@ def help_article(slug: str, directory: pathlib.Path | None = None, uid=None):
         template = ezt.Template(compress_whitespace=0)
         template.parse(text, base_format=ezt.FORMAT_RAW)
         buf = io.StringIO()
-        template.generate(buf, Box(uid=uid, repo=REPO_URL, commit=COMMIT))
+        template.generate(buf, Box(uid=uid, repo=REPO_URL, commit=COMMIT, models=list(models)))
         text = buf.getvalue()
     return Box(
         slug=slug,
@@ -503,7 +557,8 @@ def help_articles(directory: pathlib.Path | None = None) -> list:
 @APP.use_template(TEMPLATES / "help.ezt")
 @page(title="Help")
 async def help_page(result, slug: str = "index"):
-    doc = help_article(slug, uid=result.uid)
+    models = help_models(getattr(APP, "models", ()), getattr(APP, "fleet", None))
+    doc = help_article(slug, uid=result.uid, models=models)
     if doc is None:
         quart.abort(404)
     result.title = doc.title
@@ -909,6 +964,15 @@ def _hosting_label(ours: int, bought: int) -> str:
     return "External" if bought else "—"
 
 
+def model_serving(fleet, model: dict) -> bool:
+    """Whether a catalog model can take a request now: the Models page's Available or Degraded."""
+    name = model.get("model_name")
+    serving = model_available_for(None, model) and model_in_service(fleet.model_rollup(name).rollup)
+    if any(d.self_hosted for d in fleet.deployments if d.model_name == name):
+        serving = serving and fleet.model_in_litellm(name)
+    return serving
+
+
 def model_catalog_rows(fleet, catalog: list, *, admin: bool = False) -> list:
     """One Models-page row per catalog entry, with the user-facing roll-up.
 
@@ -927,9 +991,7 @@ def model_catalog_rows(fleet, catalog: list, *, admin: bool = False) -> list:
         row.self_count = sum(1 for d in own if d.self_hosted)
         row.external_count = sum(1 for d in own if not d.self_hosted)
         row.hosting_label = _hosting_label(row.self_count, row.external_count)
-        in_service = model_available_for(None, m) and model_in_service(rollup)
-        if row.self_count:
-            in_service = in_service and fleet.model_in_litellm(row.model_name)
+        in_service = model_serving(fleet, m)
         row.rollup = rollup
         row.rollup_label = _ROLLUP_LABEL.get(rollup, rollup)
         row.available = ezt.boolean(in_service)

@@ -15,26 +15,14 @@ npm install -g @qwen-code/qwen-code@latest
 ```json
 {
   "modelProviders": {
-    "openai": [
-      {
-        "id": "qwen3.8-27b",
-        "name": "Apache LLMAO - Qwen3.8 27B",
+    "openai": [[]
+[for models]      {
+        "id": "[models.id]",
+        "name": "Apache LLMAO - [models.name]",
         "baseUrl": "https://llm.apache.org/v1",
         "envKey": "LLMAO_KEY"
-      },
-      {
-        "id": "gemma4-26b",
-        "name": "Apache LLMAO - Gemma 4 26B",
-        "baseUrl": "https://llm.apache.org/v1",
-        "envKey": "LLMAO_KEY"
-      },
-      {
-        "id": "qwen3-8b",
-        "name": "Apache LLMAO - Qwen3 8B",
-        "baseUrl": "https://llm.apache.org/v1",
-        "envKey": "LLMAO_KEY"
-      }
-    ]
+      }[if-index models last][else],[end]
+[end]    ]
   },
   "security": {
     "auth": {
@@ -42,16 +30,16 @@ npm install -g @qwen-code/qwen-code@latest
     }
   },
   "model": {
-    "name": "qwen3.8-27b"
+    "name": "[for models][if-index models first][models.id][end][end]"
   }
 }
 ```
 
-Add one `modelProviders.openai` entry for each model ID on the [Models page](https://llm.apache.org/models). Note that `baseUrl` needs the `/v1` suffix.
+The list above shows two models that are serving now; add any other model ID from the [[]Models page](https://llm.apache.org/models) as another entry of the same shape. Note that `baseUrl` needs the `/v1` suffix.
 
 ## API key
 
-Qwen Code loads `~/.qwen/.env` automatically, so the personal access token from [My Keys](https://llm.apache.org/keys) can go there:
+Qwen Code loads `~/.qwen/.env` automatically, so the personal access token from [[]My Keys](https://llm.apache.org/keys) can go there:
 
 ```
 LLMAO_KEY=<your personal access token>

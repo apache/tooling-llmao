@@ -13,7 +13,7 @@ nothing was attached to it.
 
 ## Install
 
-See [opencode.ai](https://opencode.ai) for the CLI and the desktop build. Both
+See [[]opencode.ai](https://opencode.ai) for the CLI and the desktop build. Both
 read the same config file and share the same credential store.
 
 ## `~/.config/opencode/opencode.json`
@@ -27,25 +27,15 @@ read the same config file and share the same credential store.
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": { "baseURL": "https://llm.apache.org/v1" },
       "models": {
-        "gemma4-26b": {
-          "name": "Gemma 4 26B-A4B",
-          "limit": { "context": 131072, "output": 32768 },
-          "capabilities": { "tools": true, "input": ["text", "image"] }
-        },
-        "qwen3.8-27b": {
-          "name": "Qwen3.8 27B",
-          "limit": { "context": 131072, "output": 32768 },
-          "capabilities": { "input": ["text", "image"] }
-        },
-        "qwen3-8b": {
-          "name": "Qwen3 8B",
-          "limit": { "context": 40960, "output": 32768 },
-          "capabilities": { "input": ["text"] }
-        }
-      }
+[for models]        "[models.id]": {
+          "name": "[models.name]",
+          "limit": { "context": [models.context], "output": [models.output] },
+          "capabilities": { [if-any models.tools]"tools": true, [end]"input": [[]"text"[if-any models.vision], "image"[end]] }
+        }[if-index models last][else],[end]
+[end]      }
     }
   },
-  "model": "llmao/gemma4-26b"
+  "model": "[for models][if-index models first]llmao/[models.id][end][end]"
 }
 ```
 
@@ -54,7 +44,7 @@ this file.
 
 ## The key
 
-Create a personal access token on [My Keys](/keys). Then, in OpenCode, run:
+Create a personal access token on [[]My Keys](/keys). Then, in OpenCode, run:
 
 ```
 /connect
@@ -99,16 +89,16 @@ Run `/connect` once for each. Models are then selected as
 
 ## Which model
 
-`gemma4-26b` is the default above because OpenCode is an interactive agent that
-calls tools, and that is the model to use for that. The two Qwen models are
-listed so you can select them for one-shot work; they are declared without a
-tool-use claim, because that has not been checked through the gateway.
+The block shows two models that are serving now, to give the shape; add any
+other from the [[]Models page](/models) the same way, with its context window as
+`limit.context`. The first is the default, and a model whose tool calls have been
+checked through the gateway comes first, because OpenCode is an interactive agent
+that calls tools. Only such a model is declared with `"tools": true`.
 
 OpenCode cannot ask the gateway what it serves — model discovery works only for
 a few local servers, not for a custom provider, so anything not in the `models`
-map is invisible to it. The [Models page](/models) is the live list, and a model
-that reads Unavailable there will fail whatever the config says. When the set
-changes, this file is what has to change with it.
+map is invisible to it. A model that reads Unavailable on the Models page will fail
+whatever the config says.
 
 The `limit` values matter more than they look. OpenCode cannot detect them for a
 declared model and falls back to its own defaults, so leaving them out lets it
@@ -129,4 +119,4 @@ opencode
 credential rather than the listing. If it is missing from the picker anyway,
 switching any other provider group off and back on in the providers UI forces
 the list to rebuild — a display bug reported upstream as
-[#50726](https://github.com/anomalyco/opencode/issues/50726).
+[[]#50726](https://github.com/anomalyco/opencode/issues/50726).

@@ -17,12 +17,22 @@
 
 """Help markdown renders inside the page frame."""
 
+import asyncio
+import html
 import io
+import json
 import pathlib
+import re
+import tomllib
 
 import asfquart
 import ezt
+import pytest
 from box import Box
+
+from llmao.models import load_models
+from tests.test_pages_models import _fleet as fleet_with
+from tests.test_pages_models import _server as server
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -242,3 +252,125 @@ def test_create_key_form_preselects_a_given_project():
         _frame(projects=[Box(name="infra"), Box(name="tooling")], form_project="", **common),
     )
     assert " selected>" not in two
+
+
+# ---------------------------------------------------------------- config blocks
+#
+# Qwen Code, OpenCode and Grok Build list the gateway's models in their
+# config. Those pages are generated from the catalog, so each block below is
+# parsed the way the harness would parse it.
+
+_MODELS = load_models(THIS_DIR / "models.yaml")
+
+
+def _code_blocks(doc, lang):
+    found = re.findall(rf'<pre lang="{lang}"><code>(.*?)</code></pre>', doc.html, flags=re.DOTALL)
+    return [html.unescape(block) for block in found]
+
+
+def _fleet(serving=(), down=()):
+    """A fleet with one healthy deployment per name in serving, one failed per name in down."""
+    deps = [server(n, port=8001 + i) for i, n in enumerate(serving)]
+    deps += [server(n, host="203.0.113.102", port=9001 + i, ok=False) for i, n in enumerate(down)]
+    return fleet_with(*deps)
+
+
+def _all_models():
+    return _pages().help_models(_MODELS, count=99)
+
+
+def test_help_models_describe_each_model_with_its_limits():
+    rows = {r.id: r for r in _all_models()}
+    assert "trashpanda-110m-apache" not in rows  # 512 tokens: no use in a harness
+    assert rows["gemma4-26b"].context == 131072 and rows["gemma4-26b"].output == 32768
+    assert rows["qwen3-8b"].context == 40960 and rows["qwen3-8b"].output == 8192
+    assert rows["gemma4-26b"].tools and not rows["qwen3.8-27b"].tools
+    assert rows["qwen3.5-9b"].vision and not rows["qwen3-8b"].vision
+
+
+def test_help_models_shows_two_serving_models_tool_user_first():
+    fleet = _fleet(serving=["qwen3-8b", "qwen3.5-9b", "gemma4-26b"], down=["qwen3.8-27b"])
+    assert [r.id for r in _pages().help_models(_MODELS, fleet)] == ["gemma4-26b", "qwen3-8b"]
+
+
+def test_help_models_leaves_out_a_model_that_is_down():
+    fleet = _fleet(serving=["qwen3-8b"], down=["gemma4-26b"])
+    assert [r.id for r in _pages().help_models(_MODELS, fleet)] == ["qwen3-8b"]
+
+
+def test_with_nothing_serving_the_shape_still_shows():
+    rows = _pages().help_models(_MODELS, _fleet(down=["gemma4-26b"]))
+    assert [r.id for r in rows] == ["gemma4-26b", "qwen3.8-27b"]
+
+
+def test_opencode_block_is_json_and_defaults_to_the_first_model():
+    pages = _pages()
+    models = pages.help_models(_MODELS, _fleet(serving=["qwen3-8b", "gemma4-26b"]))
+    config = json.loads(_code_blocks(pages.help_article("opencode", models=models), "json")[0])
+    assert config["model"] == "llmao/gemma4-26b"
+    assert config["providers"]["llmao"]["models"] == {
+        "gemma4-26b": {
+            "name": "Gemma 4 26B-A4B",
+            "limit": {"context": 131072, "output": 32768},
+            "capabilities": {"tools": True, "input": ["text", "image"]},
+        },
+        "qwen3-8b": {
+            "name": "Qwen3 8B",
+            "limit": {"context": 40960, "output": 8192},
+            "capabilities": {"input": ["text"]},
+        },
+    }
+
+
+def test_qwen_code_block_is_json_and_defaults_to_the_first_model():
+    pages = _pages()
+    models = pages.help_models(_MODELS, _fleet(serving=["qwen3-8b", "qwen3.5-9b"]))
+    config = json.loads(_code_blocks(pages.help_article("qwen-code", models=models), "json")[0])
+    entries = config["modelProviders"]["openai"]
+    assert [e["id"] for e in entries] == ["qwen3-8b", "qwen3.5-9b"]
+    assert all(e["baseUrl"] == "https://llm.apache.org/v1" and e["envKey"] == "LLMAO_KEY" for e in entries)
+    assert config["model"]["name"] == "qwen3-8b"
+
+
+def test_grok_build_block_is_toml_and_runs_the_first_model():
+    pages = _pages()
+    models = pages.help_models(_MODELS, _fleet(serving=["qwen3-8b", "gemma4-26b"]))
+    doc = pages.help_article("grok-build", models=models)
+    config = tomllib.loads(_code_blocks(doc, "toml")[0])
+    assert list(config["model"]) == ["gemma4-26b", "qwen3-8b"]
+    assert config["model"]["qwen3-8b"]["context_window"] == 40960
+    assert "grok --model gemma4-26b" in html.unescape(doc.html)
+
+
+@pytest.mark.parametrize("slug", ["opencode", "qwen-code", "grok-build"])
+def test_generated_pages_render_without_ezt_marks(slug):
+    pages = _pages()
+    doc = pages.help_article(slug, models=_all_models())
+    assert "[[]" not in doc.html and "[models." not in doc.html and "[for " not in doc.html
+
+
+class _Seam:
+    """Enough seam for the page frame: nothing to do, nothing to tell."""
+
+    async def work_count(self, _ident):
+        return 0
+
+    async def notices(self, _ident):
+        return []
+
+
+def test_help_route_shows_what_the_fleet_is_serving(monkeypatch):
+    pages = _pages()
+    monkeypatch.setattr(pages.APP, "models", _MODELS, raising=False)
+    monkeypatch.setattr(pages.APP, "fleet", _fleet(serving=["qwen3-8b"], down=["gemma4-26b"]), raising=False)
+    monkeypatch.setattr(pages.APP, "seam", _Seam(), raising=False)
+
+    async def get():
+        response = await pages.APP.test_client().get("/help/opencode")
+        return response.status_code, await response.get_data(as_text=True)
+
+    status, body = asyncio.run(get())
+    assert status == 200, body[:500]
+    # One model in the generated map: the one the fleet is serving.
+    assert body.count("&quot;context&quot;:") == 1
+    assert "&quot;qwen3-8b&quot;: {" in body

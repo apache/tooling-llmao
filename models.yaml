@@ -104,6 +104,10 @@ models:
       # with interactive agents: tokens start immediately, where a reasoning
       # model emits nothing for a minute and impatient clients give up.
       thinks_by_default: false
+      # Agents that call tools have run on it through the gateway (Claude
+      # Code, OpenCode). The help pages' config blocks claim tool use for a
+      # model only when this says so.
+      tool_use: true
       notes: >-
         MoE, ~4B active. General/multimodal/agentic default. Served off-host
         at BF16 on an 80GB card. Sustains ~124 tok/s on long generations
@@ -562,7 +566,9 @@ models:
       # yet measured; if so, a route-level reasoning_effort default shields
       # only callers that send nothing.
       thinks_by_default: true
-      reasoning_effort_levels: [xhigh, high, low, off]
+      # Quoted: YAML reads a bare off as false, and the catalog then
+      # served the string "False".
+      reasoning_effort_levels: [xhigh, high, low, "off"]
       notes: >-
         MoE, 35B total with 3B active (256 experts, 8 routed plus 1 shared),
         hybrid Gated DeltaNet with sparse attention every fourth layer, a 20B
