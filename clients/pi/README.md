@@ -6,11 +6,13 @@ reads the `pi` manifest in the repository's root `package.json`; setup for
 users is in `docs/help/pi.md`, and the reasoning behind it in
 `docs/llmao-harnesses.md`.
 
-- `catalog.js` is everything that decides what Pi sees: which models, their
-  windows, output ceilings, image input and thinking levels. Governor's rules,
-  plain JavaScript so CI can test it with any Node.
-- `index.ts` is the Pi wiring: the provider, `/login`, the fetch, and the
-  `before_provider_request` handler that adds `reasoning_effort`.
+- `catalog.js` makes every decision: which models Pi sees, their windows,
+  output ceilings, image input and thinking levels; what a refresh fetches
+  and what it falls back to when a fetch fails; and which requests get
+  `reasoning_effort`. Governor's rules, plain JavaScript so CI can test it
+  with any Node.
+- `index.ts` is glue: it registers the provider and `/login` with Pi, and
+  hands Pi's fetch and request hook to `catalog.js`.
 
 Nothing here names a model. A change to `models.yaml` needs no change here.
 

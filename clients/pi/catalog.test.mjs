@@ -23,10 +23,12 @@ import { test } from "node:test";
 import {
   describeModels,
   effortFor,
+  loadModels,
   outputCeiling,
   parseCatalog,
   parseGateway,
   thinkingLevelMap,
+  withReasoningEffort,
 } from "./catalog.js";
 
 // Shapes as llm.apache.org serves them.
@@ -165,4 +167,116 @@ test("junk entries are skipped rather than registered", () => {
     specs.map((s) => [s.id, s.contextWindow]),
     [["qwen3-8b", 40960]],
   );
+});
+
+// ---- one refresh: the two requests and their failures ------------------
+
+const API = "https://llm.example/v1";
+const CATALOG = "https://llm.example/models.json";
+
+/** A fetchJson that answers from `routes` and records every call. */
+function fakeFetch(routes) {
+  const calls = [];
+  const fetchJson = async (url, token) => {
+    calls.push({ url, token });
+    const answer = routes[url];
+    if (answer instanceof Error) throw answer;
+    if (answer === undefined) throw new Error(`${url}: HTTP 404`);
+    return answer;
+  };
+  return { fetchJson, calls };
+}
+
+const GATEWAY_BODY = { data: [{ id: "qwen3.8-27b", max_input_tokens: 131072 }] };
+
+test("a refresh asks the gateway with the token and the catalog without it", async () => {
+  const { fetchJson, calls } = fakeFetch({ [`${API}/models`]: GATEWAY_BODY, [CATALOG]: { models: [QWEN27] } });
+  const { specs, catalog } = await loadModels({ fetchJson, apiBase: API, catalogUrl: CATALOG, token: "pat", lastCatalog: undefined });
+  assert.deepEqual(calls, [
+    { url: `${API}/models`, token: "pat" },
+    { url: CATALOG, token: undefined },
+  ]);
+  assert.equal(specs[0].name, "Qwen3.8 27B");
+  assert.deepEqual(catalog, [QWEN27]);
+});
+
+test("without a token nothing is fetched", async () => {
+  const { fetchJson, calls } = fakeFetch({});
+  await assert.rejects(
+    loadModels({ fetchJson, apiBase: API, catalogUrl: CATALOG, token: undefined, lastCatalog: undefined }),
+    /not logged in/,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("a gateway that refuses the token rejects, so Pi keeps the list it has", async () => {
+  const { fetchJson } = fakeFetch({ [`${API}/models`]: new Error(`${API}/models: HTTP 401`), [CATALOG]: { models: [QWEN27] } });
+  await assert.rejects(
+    loadModels({ fetchJson, apiBase: API, catalogUrl: CATALOG, token: "revoked", lastCatalog: [QWEN27] }),
+    /HTTP 401/,
+  );
+});
+
+test("a gateway answer that is not a model list rejects too", async () => {
+  const { fetchJson } = fakeFetch({ [`${API}/models`]: { error: "maintenance" }, [CATALOG]: { models: [] } });
+  await assert.rejects(
+    loadModels({ fetchJson, apiBase: API, catalogUrl: CATALOG, token: "pat", lastCatalog: undefined }),
+    /no data array/,
+  );
+});
+
+test("an unreachable catalog falls back to the last one read", async () => {
+  const { fetchJson } = fakeFetch({ [`${API}/models`]: GATEWAY_BODY, [CATALOG]: new Error("timeout") });
+  const { specs, catalog } = await loadModels({ fetchJson, apiBase: API, catalogUrl: CATALOG, token: "pat", lastCatalog: [QWEN27] });
+  assert.equal(specs[0].name, "Qwen3.8 27B");
+  assert.deepEqual(specs[0].thinkingLevelMap?.xhigh, "xhigh");
+  assert.deepEqual(catalog, [QWEN27]);
+});
+
+test("with no catalog ever read, the gateway's models still come, cautiously", async () => {
+  const { fetchJson } = fakeFetch({ [`${API}/models`]: GATEWAY_BODY, [CATALOG]: { nope: true } });
+  const { specs, catalog } = await loadModels({ fetchJson, apiBase: API, catalogUrl: CATALOG, token: "pat", lastCatalog: undefined });
+  assert.equal(specs[0].name, "qwen3.8-27b");
+  assert.equal(specs[0].reasoning, true);
+  assert.equal(effortFor(specs[0].thinkingLevelMap, "xhigh"), undefined);
+  assert.equal(catalog, undefined);
+});
+
+// ---- adding reasoning_effort to a request -------------------------------
+
+const PROVIDER = "llmao";
+const QWEN_MODEL = { provider: PROVIDER, id: "qwen3.8-27b", thinkingLevelMap: thinkingLevelMap(QWEN27.reasoning_effort_levels) };
+const GEMMA_MODEL = { provider: PROVIDER, id: "gemma4-26b", thinkingLevelMap: thinkingLevelMap(undefined) };
+const BODY = { model: "qwen3.8-27b", messages: [], chat_template_kwargs: { enable_thinking: true } };
+
+test("a level the model accepts is added as reasoning_effort, on a copy", () => {
+  const body = structuredClone(BODY);
+  const out = withReasoningEffort(body, QWEN_MODEL, "low", PROVIDER);
+  assert.deepEqual(out, { ...BODY, reasoning_effort: "low" });
+  // Pi's payload itself is untouched.
+  assert.deepEqual(body, BODY);
+});
+
+test("another provider's requests are never touched", () => {
+  const other = { provider: "openrouter", id: "qwen3.8-27b", thinkingLevelMap: QWEN_MODEL.thinkingLevelMap };
+  assert.equal(withReasoningEffort(BODY, other, "low", PROVIDER), undefined);
+  assert.equal(withReasoningEffort(BODY, undefined, "low", PROVIDER), undefined);
+});
+
+test("a request for a different model than the session's is left alone", () => {
+  // A side call, such as a summary, made with another model.
+  assert.equal(withReasoningEffort({ ...BODY, model: "qwen3-8b" }, QWEN_MODEL, "low", PROVIDER), undefined);
+});
+
+test("off, a refused level, and an on/off model send no reasoning_effort", () => {
+  assert.equal(withReasoningEffort(BODY, QWEN_MODEL, "off", PROVIDER), undefined);
+  assert.equal(withReasoningEffort(BODY, QWEN_MODEL, undefined, PROVIDER), undefined);
+  assert.equal(withReasoningEffort(BODY, QWEN_MODEL, "high", PROVIDER), undefined);
+  assert.equal(withReasoningEffort({ ...BODY, model: "gemma4-26b" }, GEMMA_MODEL, "medium", PROVIDER), undefined);
+});
+
+test("a payload that is not a request body is left alone", () => {
+  for (const payload of [undefined, null, "text", 3, [BODY]]) {
+    assert.equal(withReasoningEffort(payload, QWEN_MODEL, "low", PROVIDER), undefined);
+  }
 });

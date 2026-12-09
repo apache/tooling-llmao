@@ -37,15 +37,7 @@ import { createProvider, type Model } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/compat";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
-import {
-  type CatalogModel,
-  DEFAULT_BASE_URL,
-  describeModels,
-  effortFor,
-  type ModelSpec,
-  parseCatalog,
-  parseGateway,
-} from "./catalog.js";
+import { type CatalogModel, DEFAULT_BASE_URL, loadModels, type ModelSpec, withReasoningEffort } from "./catalog.js";
 
 const PROVIDER = "llmao";
 // For testing against another llmao; everyone else wants the default.
@@ -116,35 +108,27 @@ export default function (pi: ExtensionAPI) {
     api: openAICompletionsApi(),
     // A throw keeps the list Pi already has: an unreachable gateway or a
     // revoked token must not empty the model picker.
+    // catalog.js's loadModels decides what happens on each failure.
     async fetchModels(context) {
-      const token = context.credential?.type === "api_key" ? context.credential.key : undefined;
-      if (!token) throw new Error("not logged in: run /login and choose Apache LLMAO");
       const signal = AbortSignal.any([context.signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)]);
-      const gateway = parseGateway(await getJson(`${API_BASE}/models`, signal, token));
-      try {
-        lastCatalog = parseCatalog(await getJson(CATALOG_URL, signal));
-      } catch {
-        // Keep lastCatalog; with none, models get catalog.js's cautious defaults.
-      }
-      return describeModels(gateway, lastCatalog).map(toModel);
+      const { specs, catalog } = await loadModels({
+        fetchJson: (url, token) => getJson(url, signal, token),
+        apiBase: API_BASE,
+        catalogUrl: CATALOG_URL,
+        token: context.credential?.type === "api_key" ? context.credential.key : undefined,
+        lastCatalog,
+      });
+      lastCatalog = catalog;
+      return specs.map(toModel);
     },
   });
 
   pi.registerProvider(provider);
 
   // Add the thinking level as reasoning_effort, for this provider's requests
-  // only and only for models that accept levels. Checked against both the
-  // session's model and the payload's, so a request to anything else -- or
-  // a side call made with another model -- passes through untouched.
-  pi.on("before_provider_request", (event, ctx) => {
-    const model = ctx.model;
-    if (!model || model.provider !== PROVIDER) return undefined;
-    const payload = event.payload;
-    if (!payload || typeof payload !== "object" || (payload as { model?: unknown }).model !== model.id) {
-      return undefined;
-    }
-    const effort = effortFor(model.thinkingLevelMap, ctx.thinkingLevel);
-    if (!effort) return undefined;
-    return { ...(payload as Record<string, unknown>), reasoning_effort: effort };
-  });
+  // only and only for models that accept levels; catalog.js's
+  // withReasoningEffort says when it leaves a request alone.
+  pi.on("before_provider_request", (event, ctx) =>
+    withReasoningEffort(event.payload, ctx.model, ctx.thinkingLevel, PROVIDER),
+  );
 }

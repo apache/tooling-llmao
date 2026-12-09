@@ -204,3 +204,64 @@ export function parseCatalog(body) {
   if (!Array.isArray(models)) throw new Error("catalog /models.json: no models array");
   return models;
 }
+
+/**
+ * @typedef {(url: string, token?: string) => Promise<unknown>} FetchJson
+ *   GET a JSON body, sending the token as a bearer when one is given;
+ *   rejects on a non-2xx answer.
+ */
+
+/**
+ * One refresh: Governor's two requests, combined.
+ *
+ * The token goes to the gateway only. The catalog is public, and a token
+ * sent where it is not needed is a token in one more log. A gateway that
+ * cannot be read rejects, so Pi keeps the list it already has; a catalog
+ * that cannot be read falls back to the last one this process read, and
+ * with none, to describeModels' cautious defaults.
+ *
+ * @param {object} args
+ * @param {FetchJson} args.fetchJson
+ * @param {string} args.apiBase  e.g. https://llm.apache.org/v1
+ * @param {string} args.catalogUrl  e.g. https://llm.apache.org/models.json
+ * @param {string | undefined} args.token
+ * @param {CatalogModel[] | undefined} args.lastCatalog
+ * @returns {Promise<{specs: ModelSpec[], catalog: CatalogModel[] | undefined}>}
+ */
+export async function loadModels({ fetchJson, apiBase, catalogUrl, token, lastCatalog }) {
+  if (!token) throw new Error("not logged in: run /login and choose Apache LLMAO");
+  const gateway = parseGateway(await fetchJson(`${apiBase}/models`, token));
+  let catalog = lastCatalog;
+  try {
+    catalog = parseCatalog(await fetchJson(catalogUrl));
+  } catch {
+    // Keep the last catalog read; describeModels copes with none.
+  }
+  return { specs: describeModels(gateway, catalog), catalog };
+}
+
+/**
+ * The request payload with the thinking level added as reasoning_effort, or
+ * undefined to leave the request alone.
+ *
+ * Pi runs this for every request from every provider, so it says no unless
+ * everything matches: the session's model is this provider's, the payload
+ * is for that same model (not a side call made with another), the level is
+ * not off, and the model accepts that level. The payload is copied, never
+ * changed in place.
+ *
+ * @param {unknown} payload
+ * @param {{provider?: string, id?: string, thinkingLevelMap?: LevelMap} | undefined} model
+ * @param {string | undefined} level
+ * @param {string} provider
+ * @returns {Record<string, unknown> | undefined}
+ */
+export function withReasoningEffort(payload, model, level, provider) {
+  if (!model || model.provider !== provider) return undefined;
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return undefined;
+  const body = /** @type {Record<string, unknown>} */ (payload);
+  if (body.model !== model.id) return undefined;
+  const effort = effortFor(model.thinkingLevelMap, level);
+  if (!effort) return undefined;
+  return { ...body, reasoning_effort: effort };
+}
