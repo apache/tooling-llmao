@@ -151,6 +151,9 @@ def unbuilt(monkeypatch):
         built.close()
     monkeypatch.setattr(litellm_hooks, "_prompt_log", None)
     monkeypatch.setattr(litellm, "callback_settings", {}, raising=False)
+    # A host running two proxies sets this; a test inheriting it would write
+    # a tagged file the untagged assertions never find.
+    monkeypatch.delenv("LLMAO_LITELLM_INSTANCE", raising=False)
     yield
     built = litellm_hooks._prompt_log
     if built is not None:
@@ -346,6 +349,28 @@ def test_each_event_is_one_record_line_in_the_days_file_owned_by_root_alone(unbu
     # The response's text is not in the file.
     assert "hi" not in [v for r in lines for v in (r["finish_reason"],)]
     assert '"hi"' not in path.read_text()
+
+
+def test_a_tagged_proxy_writes_its_own_days_file_and_not_the_shared_one(unbuilt, monkeypatch, tmp_path):
+    """Two proxies on a host each write their own file: loguru cannot share one."""
+    _settings(monkeypatch, dir=str(tmp_path))
+    monkeypatch.setenv("LLMAO_LITELLM_INSTANCE", "b")
+    hook = litellm_hooks.prompt_log
+    asyncio.run(hook.async_log_success_event(_event(), None, None, None))
+    hook.complete()
+    today = dt.datetime.now(dt.UTC).date().isoformat()
+    tagged = tmp_path / f"prompts-{today}.b.jsonl"
+    assert [json.loads(line)["call_id"] for line in tagged.read_text().splitlines()] == ["call-1"]
+    assert oct(tagged.stat().st_mode & 0o777) == "0o600"
+    assert not _today_file(tmp_path).exists()
+
+
+def test_a_malformed_tag_stops_the_proxy_rather_than_naming_a_file(unbuilt, monkeypatch, tmp_path):
+    _settings(monkeypatch, dir=str(tmp_path))
+    monkeypatch.setenv("LLMAO_LITELLM_INSTANCE", "../b")
+    with pytest.raises(ValueError, match="LLMAO_LITELLM_INSTANCE"):
+        _ = litellm_hooks.prompt_log
+    assert list(tmp_path.iterdir()) == []
 
 
 def test_an_event_without_a_payload_is_warned_and_not_written(unbuilt, monkeypatch, tmp_path, caplog):

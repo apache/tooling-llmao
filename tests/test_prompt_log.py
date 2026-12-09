@@ -26,6 +26,7 @@ import json
 import subprocess
 import sys
 
+import pytest
 from box import Box
 
 from llmao import prompt_log
@@ -196,6 +197,66 @@ def test_a_day_is_read_plain_or_gzipped_and_a_broken_line_is_skipped(tmp_path):
     assert [r["call_id"] for r in prompt_log.read_day(tmp_path, DAY)] == ["z"]
     # A day with no file at all is simply empty.
     assert list(prompt_log.read_day(tmp_path, dt.date(2026, 10, 31))) == []
+
+
+# ---- more than one writer -----------------------------------------------
+#
+# Two LiteLLMs on one host, so one can restart while the other serves. Each
+# writes its own day file, tagged from LLMAO_LITELLM_INSTANCE; loguru cannot
+# share one between processes. Unset, nothing changes.
+
+
+def test_a_writer_is_untagged_unless_the_environment_names_it():
+    assert prompt_log.instance_tag({}) is None
+    assert prompt_log.instance_tag({"LLMAO_LITELLM_INSTANCE": ""}) is None
+    assert prompt_log.instance_tag({"LLMAO_LITELLM_INSTANCE": " b "}) == "b"
+    assert prompt_log.sink_pattern() == prompt_log.SINK_PATTERN
+    assert prompt_log.sink_pattern("b") == "prompts-{time:YYYY-MM-DD!UTC}.b.jsonl"
+    assert prompt_log.day_file_name(DAY, "b") == "prompts-2026-11-01.b.jsonl"
+
+
+def test_a_tag_that_would_not_survive_being_a_file_name_is_refused():
+    # It is parsed back out of the name, so it may not hold the dot that
+    # separates it, a capital the reader does not match, or a path.
+    for bad in ("B", "a.b", "../x", "a/b", "x" * 17):
+        with pytest.raises(ValueError, match="LLMAO_LITELLM_INSTANCE"):
+            prompt_log.instance_tag({"LLMAO_LITELLM_INSTANCE": bad})
+
+
+def test_a_day_has_one_file_per_writer_and_mid_rotation_the_plain_one_wins(tmp_path):
+    for name in (
+        "prompts-2026-11-01.jsonl",
+        "prompts-2026-11-01.jsonl.gz",  # mid-rotation: the plain one is still whole
+        "prompts-2026-11-01.a.jsonl",
+        "prompts-2026-11-01.b.jsonl.gz",
+        # Not the day's, or not the log's at all.
+        "prompts-2026-11-02.a.jsonl",
+        "prompts-2026-11-01.A.jsonl",
+        "prompts-2026-11-01.a.b.jsonl",
+        "prompts-2026-11-01.jsonl.bak",
+    ):
+        (tmp_path / name).write_text("")
+    assert [p.name for p in prompt_log.day_files(tmp_path, DAY)] == [
+        "prompts-2026-11-01.jsonl",
+        "prompts-2026-11-01.a.jsonl",
+        "prompts-2026-11-01.b.jsonl.gz",
+    ]
+    assert prompt_log.day_files(tmp_path, dt.date(2026, 10, 31)) == []
+    assert prompt_log.day_files(tmp_path / "absent", DAY) == []
+
+
+def test_a_day_is_every_writers_records(tmp_path):
+    (tmp_path / "prompts-2026-11-01.a.jsonl").write_text('{"call_id": "a1"}\n{"call_id": "a2"}\n')
+    with gzip.open(tmp_path / "prompts-2026-11-01.b.jsonl.gz", "wt") as f:
+        f.write('{"call_id": "b1"}\n')
+    assert sorted(r["call_id"] for r in prompt_log.read_day(tmp_path, DAY)) == ["a1", "a2", "b1"]
+
+
+def test_the_rollup_finds_a_day_that_only_tagged_writers_wrote(tmp_path):
+    (tmp_path / "prompts-2026-11-01.b.jsonl").write_text(json.dumps(_rec(9)) + "\n")
+    out = prompt_log.rollup_json(tmp_path, DAY)
+    assert out.found is True
+    assert out.records == 1
 
 
 # ---- the rollup of a day
