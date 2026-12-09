@@ -66,7 +66,7 @@ def identity_from_session(client_session, cfg: Any) -> Identity:
 def is_site_admin(client_session, cfg: Any) -> bool:
     """Whether this person IS a site admin, whatever they chose to operate as."""
     site_admins = list(cfg.site_admins or [])
-    return client_session.uid in site_admins or bool(getattr(client_session, "isRoot", False))
+    return client_session.uid in site_admins or bool(getattr(client_session, "is_root", False))
 
 
 def acting_as_user(client_session) -> bool:

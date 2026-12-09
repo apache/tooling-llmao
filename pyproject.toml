@@ -40,6 +40,13 @@ markers = [
   # The pre-push hook runs `-m "not ci_only"`; CI (build.yml) runs everything.
   "ci_only: too slow for the pre-push run; exercises a heavy external component, not llmao code",
 ]
+filterwarnings = [
+  # LiteLLM's own logging TypedDicts mark items ReadOnly, and pydantic says so
+  # each time it builds a schema from them. Nothing in llmao to change. Matched
+  # on the message and the module that raises it, so any other pydantic
+  # warning still shows.
+  "ignore:Items .* are using the `ReadOnly` qualifier:UserWarning:pydantic._internal._generate_schema",
+]
 
 [tool.ruff]
 line-length = 120
