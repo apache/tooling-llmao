@@ -26,7 +26,7 @@ from box import Box
 from llmao.fleet import Fleet
 from llmao.intent import HOSTS, vllm_intent
 from llmao.models import load_models
-from llmao.provisioning import HOST_HEADER, config_for_host, server_json
+from llmao.provisioning import HOST_HEADER, config_for_host, fetch_refusal, server_json
 from tests.test_fleet import EXAMPLE, _cfg
 from tests.test_intent import _by_name
 
@@ -74,6 +74,13 @@ def test_the_config_route_serves_members_and_approved_hosts_and_404s_a_stranger(
 
     status, _ = asyncio.run(fetch("203.0.113.101", key="wrong"))
     assert status == 403
+
+
+def test_a_non_ascii_bearer_is_an_invalid_fleet_key_not_an_error():
+    """A bearer with a byte above 0x7f is refused. It must not raise."""
+    cfg = Box(fleet=Box(key="test-fleet-key"))
+    assert fetch_refusal(cfg, "Bearer \x80") == (403, "invalid fleet key")
+    assert fetch_refusal(cfg, "Bearer test-fleet-key") is None
 
 
 def test_server_json_is_the_listen_port_and_only_the_declared_requirements():
