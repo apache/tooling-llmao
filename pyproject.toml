@@ -109,8 +109,9 @@ select = [
 # falls back to a safe default (S110).
 "bin/llmao-smoke" = ["S110"]
 # Developer-laptop bootstrap: the only interpolated values are module constants (DB_USER,
-# DB_NAME) and a locally generated secret in dollar-quoted SQL - nothing user-controlled
-# ever reaches the string.
+# DB_NAME) and the role's password in dollar-quoted SQL. The password is generated here or
+# read back from the developer's own litellm.yaml, and the quote tag is chosen so that it
+# does not occur in it.
 "bin/setup_litellm_db.py" = ["S608"]
 # fetch_config validates the URL scheme is http(s) before the urlopen; the check sits in
 # code ruff's syntactic S310 cannot see through. The vllm server must listen on all
