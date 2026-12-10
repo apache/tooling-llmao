@@ -47,6 +47,14 @@ def test_the_catalog_says_how_each_model_thinks_and_its_window():
     assert "reasoning_effort_levels" not in gemma
 
 
+def test_effort_levels_are_written_as_strings():
+    # YAML 1.1 reads a bare off, no or yes as a boolean, and the catalog
+    # then serves "False": a level no model accepts. Quote such a level.
+    for model in MODELS:
+        for level in model.model_info.get("reasoning_effort_levels") or ():
+            assert isinstance(level, str), (model.model_name, level)
+
+
 def test_the_catalog_names_nothing_about_where_or_how_a_model_is_served():
     for row in catalog(MODELS):
         assert set(row) <= {
@@ -58,6 +66,7 @@ def test_the_catalog_names_nothing_about_where_or_how_a_model_is_served():
             "supports_thinking",
             "thinks_by_default",
             "reasoning_effort_levels",
+            "tool_use",
             "license",
             "openness",
         }

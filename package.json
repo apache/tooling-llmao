@@ -1,0 +1,15 @@
+{
+  "name": "tooling-llmao-pi",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Apache LLMAO as a model provider for the Pi coding agent. Install with: pi install git:github.com/apache/tooling-llmao@main",
+  "license": "Apache-2.0",
+  "type": "module",
+  "pi": {
+    "extensions": ["./clients/pi/index.ts"]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

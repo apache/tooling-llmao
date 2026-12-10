@@ -22,13 +22,14 @@ those were `qwen3.8-27b`, `gemma4-26b` and `qwen3-8b`; the current list is
 ## What the egress does that a manual setup does not
 
 The gateway route is not a plain forward. Four things happen in the egress
-(`crates/egress/src/lib.rs`, `Destination`), and a harness that relied on one of them
-behaves differently by hand:
+(`crates/egress/src/lib.rs`, `Destination`). The gateway now does the first two for every
+client (`tests/test_request_shapes.py` pins both); a harness that relied on one of the
+other two behaves differently by hand:
 
 | Rewrite | Affects | Without it |
 |---|---|---|
-| a `system`-role message in `messages` is folded into `system` | Claude Code | the Qwen chat template refuses the request: `System message must be at the beginning` |
-| a `functionResponse` in a `model` turn is moved to a `user` turn | Antigravity, Gemini CLI | LiteLLM's Gemini adapter drops the tool result and the model answers without it |
+| a `system`-role message in `messages` is folded into `system` | Claude Code | nothing now: the gateway turns such a message into a user message itself (LiteLLM 1.105), which the Qwen chat template accepts |
+| a `functionResponse` in a `model` turn is moved to a `user` turn | Antigravity, Gemini CLI | nothing now: the gateway's `gemini_tool_turns` hook makes the same move |
 | output tokens asked for are capped at 32768 | Muse Code | Muse asks for 128k, which a 131k-context model refuses once the prompt is counted |
 | `GET /muse-code/models` at the origin is answered from `/v1/models` | Muse Code | the gateway has no such path, and Muse's first call fails |
 
@@ -185,25 +186,37 @@ Only API-key inference reads `GROK_XAI_API_BASE_URL`; a stored `~/.grok/auth.jso
 
 ## pi
 
-A provider of its own in `~/.pi/agent/models.json`, on chat completions, with the model
-listed; pi offers only the models its providers list, so a run names one:
-
-```json
-{
-  "providers": {
-    "llmao": {
-      "baseUrl": "https://llm.apache.org/v1",
-      "api": "openai-completions",
-      "apiKey": "<your PAT>",
-      "models": [{ "id": "qwen3.8-27b", "name": "qwen3.8-27b" }]
-    }
-  }
-}
-```
+Through the extension in this repository (`clients/pi/`, loaded from the root
+`package.json`), not a hand-written `models.json`:
 
 ```sh
+pi install git:github.com/apache/tooling-llmao@main
+# then, in pi: /login, choose Apache LLMAO, paste the PAT
 pi --model "llmao/$MODEL"
 ```
+
+It reads the gateway the way Governor does (Governor's `config/llmao`): `/v1/models` with
+the PAT decides what is offered, the portal's public `/models.json` describes it, and a
+model's window is the smaller of the two. pi refreshes the list in the background at
+interactive startup, when `/model` opens and after `/login`, and keeps the last one for
+`pi -p` and offline use; `pi update --models` does not load extensions, so it does not.
+
+A hand-written provider cannot do this, for three reasons that are pi's design rather than
+its version. `/v1/models` carries no thinking signal and its window field is one pi does
+not read, so a listed model shows as non-thinking at 32,768. Neither pi nor the
+pi-localllm-provider extension will send a thinking parameter to an unrecognised
+OpenAI-compatible URL without evidence. And pi's `"qwen"` thinking format puts
+`enable_thinking` at the top level, where vLLM does not read it.
+
+Thinking is switched as Governor switches it, with `chat_template_kwargs.enable_thinking`.
+A model whose catalog entry lists `reasoning_effort_levels` offers exactly those levels and
+also gets the chosen one as a top-level `reasoning_effort`, added in `before_provider_request`
+because pi's chat-template format sends only the kwargs; every other level is hidden, so
+`high` is never sent to a model that refuses it. A model without levels is off/on.
+
+The PAT goes through pi's `/login` into its credential store: no export, no file of ours.
+One provider holds one credential, so a second key would need a second provider -- moot
+while a key reaches every model its project can, which is the case today.
 
 ## Gemini CLI
 
@@ -219,9 +232,8 @@ export GEMINI_API_KEY="$LLMAO_KEY"
 gemini -m "$MODEL"
 ```
 
-Untried by hand: Gemini CLI sends the key as `x-goog-api-key`, not a bearer. And the
-launcher applies the `functionResponse` fold on this route; that the proven run needed it
-for Gemini CLI, as it does for Antigravity, is not established.
+Untried by hand: Gemini CLI sends the key as `x-goog-api-key`, not a bearer. The
+`functionResponse` move the launcher made on this route is now done at the gateway.
 
 ## Antigravity CLI (`agy`)
 
@@ -238,9 +250,8 @@ agy --model "gemini-api://$MODEL"
 ```
 
 A model outside Google's catalog is named `gemini-api://<model>`, which agy sends as
-`v1beta/models/<model>`. Caveats: the key travels as `x-goog-api-key`, untried by hand;
-and without the `functionResponse` fold a tool's result is dropped, so expect a one-shot
-answer to work and a tool call not to.
+`v1beta/models/<model>`. Caveat: the key travels as `x-goog-api-key`, untried by hand.
+The `functionResponse` move that tool calls need is done at the gateway.
 
 ## Muse Code (`muse`)
 
@@ -268,7 +279,7 @@ Not possible: Copilot CLI has no base-URL override and talks only to GitHub.
 | Qwen Code | `https://llm.apache.org/v1` | `OPENAI_API_KEY` | `-m` |
 | OpenCode | `https://llm.apache.org/v1`, `@opencode/ai/providers/openai-compatible` | `/connect` only, never from the file | `llmao/<model>`, declared |
 | Grok Build | `https://llm.apache.org/v1`, `chat_completions` | `api_key` / `XAI_API_KEY` | `[model.<id>]`, `-m <id>` |
-| pi | `https://llm.apache.org/v1`, `openai-completions` | `apiKey` in `models.json` | `llmao/<model>`, listed |
+| pi | the extension in `clients/pi/`, from the catalog | `/login` | `llmao/<model>`, discovered |
 | Gemini CLI | `https://llm.apache.org` | `GEMINI_API_KEY` | `-m` |
 | Antigravity | `https://llm.apache.org` | `GEMINI_API_KEY` | `gemini-api://<model>` |
 | Muse Code | `https://llm.apache.org/v1` | `META_API_KEY` | needs the egress |

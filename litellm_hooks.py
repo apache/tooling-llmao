@@ -15,14 +15,16 @@
 # specific language governing permissions and limitations
 # under the License.
 
-"""The hooks LiteLLM loads: the empty-completion guard and the prompt log.
+"""The hooks LiteLLM loads: the empty-completion guard, the Gemini tool-turn
+fix and the prompt log.
 
 Runs INSIDE the LiteLLM proxy process, which is what separates this from
 llmao/proxy/: that package is our client for LiteLLM's admin API, this is
 code LiteLLM loads and calls. Wired up in litellm.yaml:
 
     litellm_settings:
-      callbacks: ["litellm_hooks.empty_completion_guard", "litellm_hooks.prompt_log"]
+      callbacks: ["litellm_hooks.empty_completion_guard", "litellm_hooks.gemini_tool_turns",
+                  "litellm_hooks.prompt_log"]
 
 LiteLLM looks for this file in the directory that holds litellm.yaml, and
 imports it by name if it is not there. It sits beside main.py because, like
@@ -33,7 +35,7 @@ executes this file once PER NAME in the callbacks list and registers none
 of them in sys.modules, so two entries mean two module objects. Nothing
 here may rely on module state being shared between the hooks.
 
-The prompt log is the second half of this file; the guard is first.
+The guard is first in this file, the Gemini fix next, the prompt log last.
 
 THE FAILURE
 
@@ -203,6 +205,78 @@ class EmptyCompletionGuard(CustomLogger):
 
 # The instance litellm.yaml refers to by dotted path.
 empty_completion_guard = EmptyCompletionGuard()
+
+
+# ======================================================= gemini tool turns
+#
+# Gemini CLI and Antigravity send a tool's result as a functionResponse part
+# in a "model" turn. Gemini itself accepts that; LiteLLM's translation to
+# chat messages does not: it turns the part into an EMPTY assistant message,
+# the result never reaches the model, and the next reply is the model
+# guessing at output it was never shown. A functionResponse in a "user" turn
+# becomes the tool message the model needs, so the hook moves it there.
+#
+# This was one of the request rewrites the gateway launcher's egress did on
+# the client's machine. Doing it here fixes it for every client, launcher or
+# not. Another of those rewrites, folding a system-role message out of an
+# Anthropic messages list, is not needed here: LiteLLM 1.105 turns such a
+# message into a user message itself, which every chat template accepts
+# (tests/test_request_shapes.py pins both).
+
+_GEMINI_CALL_TYPES = frozenset({"agenerate_content", "agenerate_content_stream"})
+
+
+def move_function_responses(contents: list) -> list:
+    """`contents` with every functionResponse in a model turn moved to a user turn after it.
+
+    The rest of the model turn stays where it was, and goes if nothing is
+    left of it. Contents with nothing to move come back as the same object.
+    """
+    if not any(_misplaced(turn) for turn in contents):
+        return contents
+    moved: list = []
+    for turn in contents:
+        if not _misplaced(turn):
+            moved.append(turn)
+            continue
+        kept = [part for part in turn["parts"] if not _is_function_response(part)]
+        responses = [part for part in turn["parts"] if _is_function_response(part)]
+        if kept:
+            moved.append({**turn, "parts": kept})
+        moved.append({"role": "user", "parts": responses})
+    return moved
+
+
+def _is_function_response(part: Any) -> bool:
+    return isinstance(part, dict) and "functionResponse" in part
+
+
+def _misplaced(turn: Any) -> bool:
+    return (
+        isinstance(turn, dict)
+        and turn.get("role") == "model"
+        and isinstance(turn.get("parts"), list)
+        and any(_is_function_response(part) for part in turn["parts"])
+    )
+
+
+class GeminiToolTurns(CustomLogger):
+    """Put Gemini tool results in the turn LiteLLM's translation reads them from."""
+
+    async def async_pre_call_hook(self, user_api_key_dict: Any, cache: Any, data: dict, call_type: str) -> dict:
+        if call_type not in _GEMINI_CALL_TYPES:
+            return data
+        contents = data.get("contents")
+        if not isinstance(contents, list):
+            return data
+        moved = move_function_responses(contents)
+        if moved is not contents:
+            data["contents"] = moved
+        return data
+
+
+# The instance litellm.yaml refers to by dotted path.
+gemini_tool_turns = GeminiToolTurns()
 
 
 # ============================================================ the prompt log
