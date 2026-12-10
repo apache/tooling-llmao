@@ -65,6 +65,10 @@ ignore = [
   # vast hosts.
   "S603",
   "S607",
+  # An f-string in a log call is fine: building the string costs microseconds
+  # against the milliseconds the write to disk costs, so the "saved" formatting
+  # that lazy %-arguments buy is noise, and the f-string reads better.
+  "G004",
 ]
 select = [
   "I",     # isort
