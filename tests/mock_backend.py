@@ -53,7 +53,7 @@ class MockBackend:
         # name for some of the methods below.
         self.teams = Box(info=self.team_info, ensure=self.ensure_team)
         self.keys = Box(find=self.list_keys, create=self.create_key, delete=self.delete_key)
-        self.metering = Box(rows=self.usage)
+        self.metering = Box(rows=self.usage, by_key=self.by_key, allowance=self.allowance)
 
     async def team_info(self, project: str) -> TeamInfo | None:
         t = self._data.get("teams", {}).get(project)
@@ -160,6 +160,16 @@ class MockBackend:
 
     async def delete_key(self, token_id: str) -> None:
         self._data["keys"] = [k for k in self._data.get("keys", []) if k.get("token") != token_id]
+
+    def set_key_usage(self, token_id: str, tokens: int) -> None:
+        self._data.setdefault("by_key", {})[token_id] = tokens
+
+    async def by_key(self, user: str) -> dict[str, int]:
+        # Every recorded key, whoever's: a test that scopes a view sees what leaks.
+        return dict(self._data.get("by_key", {}))
+
+    async def allowance(self, user: str, *, tier: str | None = None):
+        return Box(user=user, tier=tier)
 
     async def usage(self, project: str | None) -> list[dict]:
         rows = self._data.get("usage", [])

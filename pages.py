@@ -1509,29 +1509,30 @@ async def keys_list(result):
     in a cron job.
     """
     ident = await current_identity(APP.cfg)
-    keys = await APP.seam.keys_of(ident)
+    person = await APP.seam.person(ident, ident.uid)
     result["keys"] = _key_rows(
-        keys,
+        person.keys,
         after_path="/keys",
-        used_by_token=await APP.seam.key_usage_of(ident),
+        used_by_token=await person.key_usage(),
     )
-    result.has_project_keys = ezt.boolean(any(k.project not in PRETEND_PROJECTS for k in keys))
+    result.has_project_keys = ezt.boolean(any(k.project not in PRETEND_PROJECTS for k in person.keys))
 
     # A page that fails because the allowance could not be read is worse than
     # one that renders without it: the keys are what the person came for.
     try:
-        result.allowance = _allowance_row(await APP.seam.allowance_of(ident))
+        allowance = await person.allowance()
+        result.allowance = allowance and _allowance_row(allowance)
     except BackendUnavailableError:
         result.allowance = None
 
     try:
-        result.projects = await APP.seam.project_usage_of(ident)
+        result.projects = await person.project_usage()
     except BackendUnavailableError:
         result.projects = []
 
     # One read, two views: the approvals are a filter of the same list.
     try:
-        mine = await APP.seam.requests_of(ident)
+        mine = await person.requests()
     except BackendUnavailableError:
         mine = []
 
@@ -1548,7 +1549,7 @@ async def keys_list(result):
                 limits_h=(f"{fmt.tokens(a.token_cap)} tokens/week" if a.token_cap else "tier defaults"),
                 expires_h=(fmt.when(a.expires_at.date()) if a.expires_at else ""),
             )
-            for a in APP.seam.actionable_key_approvals(mine)
+            for a in person.key_approvals(mine)
         ]
     except (BackendUnavailableError, AttributeError):
         result.approvals = []

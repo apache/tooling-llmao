@@ -128,10 +128,10 @@ def test_personal_key_create_list_revoke_mock():
         assert created.info.user == "jdoe"
         assert created.info.tier == "project"
         assert not created.info.is_service
-        keys = await seam.keys_of(ident)
+        keys = (await seam.person(ident, ident.uid)).keys
         assert len(keys) == 1
         await seam.revoke_key(ident, keys[0].token_id)
-        assert await seam.keys_of(ident) == []
+        assert (await seam.person(ident, ident.uid)).keys == []
 
     asyncio.run(run())
 
@@ -151,7 +151,7 @@ def test_a_service_key_carries_its_creator_as_its_user():
         listed = await seam.list_service_keys(admin, "airflow")
         assert [k.user for k in listed] == ["chair"]
         # And it is among the keys the creator made.
-        assert [k.purpose for k in await seam.keys_of(admin)] == ["INFRA-123-ci"]
+        assert [k.purpose for k in (await seam.person(admin, admin.uid)).keys] == ["INFRA-123-ci"]
 
     asyncio.run(run())
 
@@ -179,6 +179,62 @@ def test_service_keys_of_the_whole_fleet_are_a_site_admins_view():
     asyncio.run(run())
 
 
+def test_a_person_is_seen_in_full_by_themself_and_a_site_admin_and_in_slice_by_a_pmc():
+    """The one standing decision for a person, and the scope it fixes on every read."""
+
+    async def run():
+        seam, _, backend = _seam()
+        root = Identity(uid="root", projects=[], committees=[], is_site_admin=True)
+        chair = Identity(uid="chair", projects=[], committees=["airflow"])
+        alice = Identity(uid="alice", projects=["airflow", "maven"], committees=["maven"])
+        stranger = Identity(uid="stranger", projects=["spark"], committees=["spark"])
+        in_airflow = await seam.create_personal_key(alice, "airflow", "laptop")
+        in_maven = await seam.create_personal_key(alice, "maven", "desk")
+        service = await seam.create_service_key(alice, "maven", "release-bot")
+        backend.set_key_usage(in_airflow.info.token_id, 10)
+        backend.set_key_usage(in_maven.info.token_id, 20)
+        backend.set_key_usage("someone-elses-token", 99)
+
+        # Herself: everything, service key included; the allowance is hers to see.
+        me = await seam.person(alice, "alice")
+        assert me.is_self and me.in_full
+        assert sorted(k.purpose for k in me.keys) == ["desk", "laptop", "release-bot"]
+        assert (await me.allowance()).user == "alice"
+        assert await me.key_usage() == {
+            in_airflow.info.token_id: 10,
+            in_maven.info.token_id: 20,
+            "someone-elses-token": 99,
+        }
+        assert [p.name for p in await me.project_usage()] == ["airflow", "maven"]
+
+        # A site admin in none of her projects: the same view, but not her approvals.
+        seen = await seam.person(root, "alice")
+        assert seen.in_full and not seen.is_self
+        assert sorted(k.purpose for k in seen.keys) == ["desk", "laptop", "release-bot"]
+        assert (await seen.allowance()).user == "alice"
+        assert seen.key_approvals([]) == []
+
+        # The airflow chair: only what alice does in airflow. No allowance, no requests.
+        sliced = await seam.person(chair, "alice")
+        assert not sliced.in_full and sliced.scope == frozenset({"airflow"})
+        assert [k.purpose for k in sliced.keys] == ["laptop"]
+        assert await sliced.key_usage() == {in_airflow.info.token_id: 10}
+        assert await sliced.allowance() is None
+        assert await sliced.requests() == []
+        assert [p.name for p in await sliced.project_usage()] == ["airflow"]
+
+        # Nobody in common: refused, and the key list never reaches them.
+        with pytest.raises(AuthzError, match="shares no project"):
+            await seam.person(stranger, "alice")
+        # A person with no keys at all is still visible to themself and to root.
+        assert (await seam.person(stranger, "stranger")).keys == []
+        assert (await seam.person(root, "nobody")).keys == []
+        with pytest.raises(AuthzError):
+            await seam.person(chair, "nobody")
+
+    asyncio.run(run())
+
+
 def test_who_may_revoke_a_key():
     """Its user; a site admin, any key; a PMC member, any key of their project."""
 
@@ -200,7 +256,7 @@ def test_who_may_revoke_a_key():
         # A site admin revokes a key in a project they are not in.
         other = await seam.create_personal_key(alice, "airflow", "desk")
         assert (await seam.revoke_key(root, other.info.token_id)).token_id == other.info.token_id
-        assert await seam.keys_of(alice) == []
+        assert (await seam.person(alice, alice.uid)).keys == []
 
     asyncio.run(run())
 

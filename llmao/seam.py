@@ -119,6 +119,149 @@ class Identity:
 
 
 @dataclass
+class Person:
+    """One person as a viewer may see them: what My Keys and /u/<uid> show.
+
+    Built by ``Seam.person()``, which decides the viewer's standing once and
+    fixes the scope here; every read below filters by it and decides nothing
+    more. Three standings:
+
+    - the person themself, or a site admin: ``scope`` is None and every read
+      answers in full, the free-tier allowance and the requests included;
+    - a PMC member of a project the person holds a key in: ``scope`` is the
+      set of such projects, ``keys`` is already cut to it, and so is the
+      draw. The allowance is personal and the requests are the person's own
+      business, so both read as nothing;
+    - anyone else never gets a Person: the constructor refuses.
+
+    Approvals can only be exercised by the person they were granted to, so
+    ``key_approvals`` is empty for every other viewer, a site admin too: a
+    button they cannot press is worse than none.
+    """
+
+    uid: str
+    viewer: Identity
+    keys: list[KeyInfo]
+    scope: frozenset[str] | None
+    _backend: LiteLLMBackend = field(repr=False)
+
+    @property
+    def is_self(self) -> bool:
+        return self.viewer.uid == self.uid
+
+    @property
+    def in_full(self) -> bool:
+        return self.scope is None
+
+    async def key_usage(self) -> dict[str, int]:
+        """Tokens drawn per key, this week, for the keys in view.
+
+        The allowance is per person; this is what each key contributed to
+        it. Separate calls because they answer different questions and the
+        spend log groups differently for each.
+        """
+        try:
+            by_token = await self._backend.metering.by_key(self.uid)
+        except BackendUnavailableError:
+            # An empty map renders dashes rather than zeros. "0" claims the
+            # key is idle; we only know we could not ask.
+            return {}
+        if self.in_full:
+            return by_token
+        shown = {k.token_id for k in self.keys}
+        return {t: n for t, n in by_token.items() if t in shown}
+
+    async def allowance(self):
+        """The person's rolling free-tier allowance; None to a PMC viewer."""
+        if not self.in_full:
+            return None
+        return await self._backend.metering.allowance(self.uid)
+
+    async def requests(self) -> list:
+        """The person's own requests, newest first; none to a PMC viewer.
+
+        Shown where they asked, so an answer finds them without an email.
+        """
+        if not self.in_full:
+            return []
+        own = [r for r in await self._backend.requests.find_all() if r.requester == self.uid]
+        return sorted(own, key=lambda r: r.created_at or "", reverse=True)
+
+    def key_approvals(self, requests: list) -> list[Box]:
+        """Approved key requests the person can still exercise, from their requests.
+
+        Takes the list ``requests()`` returned so a page reads it once.
+        Expired and consumed approvals are filtered here rather than in the
+        template, so the page cannot offer a button that would fail.
+        """
+        if not self.is_self:
+            return []
+        return [
+            Box(
+                id=r.id,
+                purpose=r.granted.get("purpose") or r.wanted.get("purpose") or "",
+                tier=r.granted.get("tier") or r.wanted.get("tier") or TIER_SERVICE,
+                project=r.project or "",
+                token_cap=int(r.granted.get("token_cap") or 0),
+                expires_at=r.expires_at(),
+            )
+            for r in requests
+            if r.is_actionable()
+        ]
+
+    async def project_usage(self) -> list[Box]:
+        """The person's draw per project, for the projects their keys in view belong to.
+
+        Tokens and dollars are kept as separate fields deliberately. Tokens on
+        self-hosted models are a share of capacity the Foundation has already
+        paid for; dollars on commercial models are money that did not exist a
+        second ago. Summing them would produce a figure with no meaning, and a
+        single column invites exactly that.
+        """
+        out = []
+        for project in sorted({k.project for k in self.keys if k.project not in PRETEND_PROJECTS}):
+            try:
+                rows = await self._backend.metering.rows(project)
+            except BackendUnavailableError:
+                continue
+            tokens = 0
+            spend = 0.0
+            for row in rows or []:
+                if not isinstance(row, dict):
+                    continue
+                if row.get("user") not in (None, self.uid):
+                    continue
+                tokens += int(row.get("total_tokens") or 0)
+                # Only commercial rows carry real money. Self-hosted rows are
+                # $0.00 in LiteLLM; skipping them keeps this a column of
+                # dollars actually spent, whatever they are recorded at.
+                if row.get("cost_basis") != "derived_capacity":
+                    spend += float(row.get("total_cost_usd") or 0.0)
+            # The project's own ceilings, so a personal figure has context.
+            # "1.2M" says nothing about whether to start a big job; "1.2M of
+            # 20M" does.
+            cap = budget = None
+            try:
+                info = await self._backend.teams.info(project)
+                if info is not None:
+                    cap = getattr(info, "token_cap", None)
+                    budget = info.max_budget
+            except BackendUnavailableError:
+                pass
+
+            out.append(
+                Box(
+                    name=project,
+                    tokens_h=_tokens_short(tokens),
+                    cap_h=_tokens_short(cap) if cap else "—",
+                    spend_h=f"${spend:,.2f}",
+                    budget_h=f"${budget:,.0f}" if budget else "—",
+                )
+            )
+        return out
+
+
+@dataclass
 class ProjectListRow:
     """One project on the Projects list (budget summary)."""
 
@@ -438,14 +581,6 @@ class Seam:
             return
         raise AuthzError("That is not yours to acknowledge.")
 
-    async def requests_of(self, identity: Identity) -> list:
-        """This person's own requests, newest first.
-
-        Shown where they asked, so an answer finds them without an email.
-        """
-        mine = [r for r in await self._backend.requests.find_all() if r.requester == identity.uid]
-        return sorted(mine, key=lambda r: r.created_at or "", reverse=True)
-
     async def pending_requests(self, identity: Identity) -> list:
         """Everything awaiting a decision, oldest first.
 
@@ -558,13 +693,23 @@ class Seam:
         # Largest first: the row a PMC is looking for is the one at the top.
         return sorted(acc.values(), key=lambda e: -e.tokens)
 
-    async def keys_of(self, identity: Identity) -> list[KeyInfo]:
-        """Every key this person created, service keys included.
+    async def person(self, identity: Identity, uid: str) -> Person:
+        """One person, as this viewer may see them; the one authz decision for a person.
 
-        A key's user is its creator, so one question to LiteLLM answers it.
-        No authz decision: a person always sees their own keys.
+        A key's user is its creator, so one question to LiteLLM lists all of
+        a person's keys, service keys included, and that list is also what
+        the decision needs: a PMC member stands toward a person through the
+        projects the person holds keys in. The person themself and a site
+        admin see everything. Anyone with no shared project is refused;
+        the uid itself is no secret, every committer's is public.
         """
-        return await self._backend.keys.find(user=identity.uid, size=100)
+        keys = await self._backend.keys.find(user=uid, size=100)
+        if identity.uid == uid or identity.is_site_admin:
+            return Person(uid, identity, keys, None, self._backend)
+        shared = frozenset(k.project for k in keys if k.project and identity.admin_of(k.project))
+        if not shared:
+            raise AuthzError(f"{identity.uid} shares no project with {uid}")
+        return Person(uid, identity, [k for k in keys if k.project in shared], shared, self._backend)
 
     # The home page's two questions about a person's progress: has a key,
     # has made a request. Each asks LiteLLM for one record, not the list.
@@ -573,60 +718,6 @@ class Seam:
 
     async def has_requests(self, identity: Identity) -> bool:
         return await self._backend.metering.has_requests(identity.uid)
-
-    async def key_usage_of(self, identity: Identity) -> dict[str, int]:
-        """Tokens drawn per key, this week.
-
-        The allowance above is per person; this is what each key contributed
-        to it. Separate calls because they answer different questions and the
-        spend log groups differently for each.
-        """
-        try:
-            return await self._backend.metering.by_key(identity.uid)
-        except BackendUnavailableError:
-            # An empty map renders dashes rather than zeros. "0" claims the
-            # key is idle; we only know we could not ask.
-            return {}
-
-    @staticmethod
-    def actionable_key_approvals(requests: list) -> list[Box]:
-        """Approvals from an already-fetched list.
-
-        Same filter as key_approvals_of, without the read. My Keys needs both
-        this and the person's own requests, so the page fetches once and
-        derives both.
-        """
-        return [
-            Box(
-                id=r.id,
-                purpose=r.granted.get("purpose") or r.wanted.get("purpose") or "",
-                tier=r.granted.get("tier") or r.wanted.get("tier") or TIER_SERVICE,
-                project=r.project or "",
-                token_cap=int(r.granted.get("token_cap") or 0),
-                expires_at=r.expires_at(),
-            )
-            for r in requests
-            if r.is_actionable()
-        ]
-
-    async def key_approvals_of(self, identity: Identity) -> list[Box]:
-        """Approved key requests this person can still exercise.
-
-        Expired and consumed approvals are filtered here rather than in the
-        template, so the page cannot offer a button that would fail.
-        """
-        return [
-            Box(
-                id=r.id,
-                purpose=r.granted.get("purpose") or r.wanted.get("purpose") or "",
-                tier=r.granted.get("tier") or r.wanted.get("tier") or TIER_SERVICE,
-                project=r.project or "",
-                token_cap=int(r.granted.get("token_cap") or 0),
-                expires_at=r.expires_at(),
-            )
-            for r in await self._backend.requests.find_all()
-            if r.requester == identity.uid and r.is_actionable()
-        ]
 
     async def create_approved_key(self, identity: Identity, request_id: str) -> CreatedKey:
         """Exercise an approval: create the key, consume the approval.
@@ -679,65 +770,6 @@ class Seam:
         req.consume()
         await self._backend.requests.save(req)
         return created
-
-    async def allowance_of(self, identity: Identity):
-        """This committer's rolling free-tier allowance.
-
-        No authz decision: a principal always sees their own draw. Project
-        figures go through the normal membership checks below.
-        """
-        return await self._backend.metering.allowance(identity.uid)
-
-    async def project_usage_of(self, identity: Identity) -> list[Box]:
-        """Per-project draw for the projects this committer belongs to.
-
-        Tokens and dollars are kept as separate fields deliberately. Tokens on
-        self-hosted models are a share of capacity the Foundation has already
-        paid for; dollars on commercial models are money that did not exist a
-        second ago. Summing them would produce a figure with no meaning, and a
-        single column invites exactly that.
-        """
-        out = []
-        for project in sorted(identity.committees):
-            try:
-                rows = await self._backend.metering.rows(project)
-            except BackendUnavailableError:
-                continue
-            tokens = 0
-            spend = 0.0
-            for row in rows or []:
-                if not isinstance(row, dict):
-                    continue
-                if row.get("user") not in (None, identity.uid):
-                    continue
-                tokens += int(row.get("total_tokens") or 0)
-                # Only commercial rows carry real money. Self-hosted rows are
-                # $0.00 in LiteLLM; skipping them keeps this a column of
-                # dollars actually spent, whatever they are recorded at.
-                if row.get("cost_basis") != "derived_capacity":
-                    spend += float(row.get("total_cost_usd") or 0.0)
-            # The project's own ceilings, so a personal figure has context.
-            # "1.2M" says nothing about whether to start a big job; "1.2M of
-            # 20M" does.
-            cap = budget = None
-            try:
-                info = await self._backend.teams.info(project)
-                if info is not None:
-                    cap = getattr(info, "token_cap", None)
-                    budget = info.max_budget
-            except BackendUnavailableError:
-                pass
-
-            out.append(
-                Box(
-                    name=project,
-                    tokens_h=_tokens_short(tokens),
-                    cap_h=_tokens_short(cap) if cap else "—",
-                    spend_h=f"${spend:,.2f}",
-                    budget_h=f"${budget:,.0f}" if budget else "—",
-                )
-            )
-        return out
 
     async def list_service_keys(self, identity: Identity, project: str | None = None) -> list[KeyInfo]:
         """The service keys of one project, to its PMC; of the whole fleet, to a site admin.

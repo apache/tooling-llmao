@@ -119,6 +119,17 @@ log files and the fleet.
    operate as a normal user from the name menu: the standing goes
    everywhere, the Admin link, the work pointer and `/admin` itself; the
    flag is per browser session and names the uid that set it.
+   Authorization toward a person is one decision too, made once:
+   `Seam.person(viewer, uid)` returns a `Person` whose reads (keys, draw
+   per key, allowance, draw per project, requests) are already cut to
+   what the viewer may see. The person themself and a site admin see all
+   of it. A PMC member sees the slice in the projects they administer
+   that the person holds keys in, and never the allowance or the
+   requests, which are personal. Anyone else is refused. The projects
+   come from the person's keys in LiteLLM intersected with the viewer's
+   committees from their own session, so the portal looks nothing up
+   about the person; it still knows nothing about another person beyond
+   what LiteLLM holds.
 4. The home page is the front door: three steps, sign in, make a key,
    send a request, each marked done when the server can see that it is.
    A key exists for this person; a spend-log row exists for them, ever;
