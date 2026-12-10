@@ -34,23 +34,25 @@ from llmao.intent import (
 from llmao.models import VllmRecipe, load_models
 from tests.test_fleet import EXAMPLE, _cfg
 
-# HMAC-SHA256("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "llmao.vllm.api_key\n203.0.113.10\n8001")
-_GOLDEN = "sk-vllm-N_2OjSQSH8eA9LLMQRoF9pgmcX8-Og5RsBJcGCtPErU"
+# HMAC-SHA256("test-vllm-salt", "llmao.vllm.api_key\n203.0.113.10\n8001")
+# This test does not go through validate_fleet, so it keeps the original salt
+# and pins the derivation to the value it has always produced.
+_GOLDEN = "sk-vllm-YU9F3Sgfr-gNOZKZHGc84-cbgua6IiDkhr3XlaX35Tc"
 
 
 def test_golden_vector():
-    assert derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 8001) == _GOLDEN
+    assert derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 8001) == _GOLDEN
 
 
 def test_port_changes_key():
-    a = derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 8001)
-    b = derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 8002)
+    a = derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 8001)
+    b = derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 8002)
     assert a != b
     assert a.startswith("sk-vllm-")
 
 
 def test_normalizes_v4mapped_host():
-    assert derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "::ffff:203.0.113.10", 8001) == _GOLDEN
+    assert derive_vllm_api_key("test-vllm-salt", "::ffff:203.0.113.10", 8001) == _GOLDEN
 
 
 def test_the_salt_is_checked_at_startup_not_at_mint():

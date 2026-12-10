@@ -218,8 +218,7 @@ def validate_fleet(cfg: Any, *, models: list) -> None:
     # (intent.derive_vllm_api_key). An empty or placeholder salt would HMAC
     # to a public bearer and start vLLM with no auth on a public port.
     # Both the salt and the fleet key are shared secrets. A short one is as
-    # weak as the placeholder, so the length is checked too: 32 characters is
-    # what the key generator and the Puppet eyaml both produce.
+    # weak as the placeholder, so require at least 32 characters.
     min_secret_len = 32
     salt = cfg.fleet.get("vllm_api_salt")
     if not isinstance(salt, str) or not salt.strip() or salt.strip().startswith("CHANGE_ME"):
