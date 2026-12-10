@@ -282,6 +282,37 @@ def test_fetch_sends_host_header():
     assert data["servers"][0]["name"] == "model-a"
 
 
+def test_fetch_config_does_not_follow_a_redirect():
+    """A 3xx must not be followed: urllib would resend the fleet key there."""
+    seen = {"stolen": False, "auth": None}
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/vllm/config":
+                self.send_response(302)
+                self.send_header("Location", "/stolen")
+                self.end_headers()
+                return
+            seen["stolen"] = True
+            seen["auth"] = self.headers.get("Authorization")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(b'{"servers":[]}')
+
+        def log_message(self, *_args):
+            pass
+
+    httpd = _serve(Handler)
+    port = httpd.server_address[1]
+    url = f"http://127.0.0.1:{port}/vllm/config"
+    with pytest.raises(SystemExit, match="config fetch HTTP 302"):
+        inst.fetch_config(url, "fleet-secret")
+    httpd.shutdown()
+    assert seen["stolen"] is False
+    assert seen["auth"] is None
+
+
 def test_config_url_strips_slash():
     assert inst.config_url("https://x.example/") == "https://x.example/vllm/config"
 
