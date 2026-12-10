@@ -1794,7 +1794,7 @@ async def _recent_work(stored, *, only: str | None = None) -> list:
         (r.requester, (r.granted or r.wanted).get("purpose") or "") for r in stored if r.kind == "key" and r.consumed_at
     }
     try:
-        for k in await APP.backend.keys.find(size=200):
+        for k in await APP.backend.keys.find():
             if k.is_service and k.user and k.created_at and (k.user, k.purpose) not in by_approval:
                 named = f' "{k.purpose}"' if k.purpose else ""
                 work.append(_work(k.created_at, k.user, "service_key", f"Created {k.project}'s service key{named}."))

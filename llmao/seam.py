@@ -524,7 +524,7 @@ class Seam:
         see and the thing hiding it inside a person's row would obscure.
         """
         rows = await self._backend.metering.rows(project)
-        keys = await self._backend.keys.find(project=project, size=200)
+        keys = await self._backend.keys.find(project=project)
         # token_id -> (display name, is_service). A service key is named by
         # its purpose, since the work is the script's, not its creator's;
         # any other key belongs to its user.
@@ -743,11 +743,11 @@ class Seam:
         if project is None:
             if not identity.is_site_admin:
                 raise AuthzError("Only a site admin sees every project's service keys.")
-            keys = await self._backend.keys.find(size=200)
+            keys = await self._backend.keys.find()
         else:
             if not identity.admin_of(project):
                 raise AuthzError(f"{identity.uid} is not a PMC admin of {project}")
-            keys = await self._backend.keys.find(project=project, size=200)
+            keys = await self._backend.keys.find(project=project)
         return [k for k in keys if k.is_service]
 
     @require_member

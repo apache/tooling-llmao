@@ -117,6 +117,13 @@ def test_find_stops_on_a_short_page_without_total_pages():
     assert [c.params["page"] for c in fake.calls] == [1, 2]
 
 
+def test_find_never_asks_for_a_page_larger_than_litellm_allows():
+    """LiteLLM answers 422 to size > 100; a caller wanting more gets more pages instead."""
+    keys, fake = _paged(150)
+    assert len(asyncio.run(keys.find(size=200))) == 150
+    assert [c.params["size"] for c in fake.calls] == [100, 100]
+
+
 def test_find_with_a_limit_asks_for_one_page_only():
     """The 'does this user have any key' probe must stay one cheap call."""
     keys, fake = _paged(250)

@@ -567,6 +567,11 @@ class KeyManager:
     # we stop walking at it so a backend that always answers a full page
     # cannot hold a request open for ever.
     _MAX_PAGES = 200
+    # LiteLLM's /key/list refuses a larger page (422, "Input should be less
+    # than or equal to 100"). A caller asking for more gets this and more
+    # pages; the one caller that asked for 200 took the Service keys page
+    # down with that error (2026-12-10).
+    _MAX_PAGE_SIZE = 100
 
     async def find(
         self,
@@ -586,6 +591,7 @@ class KeyManager:
 
         `limit` is for callers that only need to know whether there is one.
         """
+        size = min(size, self._MAX_PAGE_SIZE)
         params: dict[str, Any] = {
             "size": size,
             "return_full_object": "true",
