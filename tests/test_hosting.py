@@ -123,6 +123,25 @@ def _ask(path, *, bearer=None, method="GET", scope_type="http", key="sk-aaa"):
     return bool(reached), status
 
 
+def test_require_key_refuses_a_non_ascii_bearer():
+    """A bearer byte above 0x7f is a wrong key, not a TypeError from compare_digest."""
+    reached = []
+    sent = []
+
+    async def app(scope, receive, send):
+        reached.append(scope["path"])
+
+    async def send(message):
+        sent.append(message)
+
+    scope = {"type": "http", "method": "GET", "path": "/metrics", "headers": [(b"authorization", b"Bearer \x80")]}
+    asyncio.run(inst.RequireKey(app, key="sk-aaa")(scope, None, send))
+    status = next(m["status"] for m in sent if m["type"] == "http.response.start")
+    assert reached == []
+    assert status == 401
+    assert _ask("/metrics", bearer="Bearer sk-aaa") == (True, None)
+
+
 def test_metrics_needs_the_key():
     assert _ask("/metrics") == (False, 401)
     assert _ask("/metrics", bearer="Bearer wrong") == (False, 401)

@@ -456,7 +456,12 @@ class RequireKey:
         for name, value in scope.get("headers") or ():
             if name == b"authorization":
                 scheme, _, token = value.decode("latin-1").partition(" ")
-                return scheme.lower() == "bearer" and hmac.compare_digest(token.strip(), self.key)
+                # Compare as bytes: hmac.compare_digest raises TypeError on a
+                # str with a code point above 255, so a non-ASCII bearer would
+                # 500 instead of being refused. Bytes fail closed.
+                presented = token.strip().encode("utf-8", "surrogatepass")
+                expected = self.key.encode("utf-8", "surrogatepass")
+                return scheme.lower() == "bearer" and hmac.compare_digest(presented, expected)
         return False
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:

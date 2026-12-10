@@ -72,7 +72,13 @@ def fetch_refusal(cfg: Any, authorization: str | None) -> tuple[int, str] | None
     prefix = "Bearer "
     if not auth.startswith(prefix):
         return 403, "missing fleet key"
-    if not hmac.compare_digest(auth[len(prefix) :].strip(), cfg.fleet.key.strip()):
+    # Compare as bytes. The header is latin-1-decoded by the framework, and
+    # hmac.compare_digest raises TypeError on a str with a code point above
+    # 255, which would turn a junk bearer into an unauthenticated 500 and a
+    # traceback. Bytes compare fails closed on any input.
+    presented = auth[len(prefix) :].strip().encode("utf-8", "surrogatepass")
+    expected = cfg.fleet.key.strip().encode("utf-8", "surrogatepass")
+    if not hmac.compare_digest(presented, expected):
         return 403, "invalid fleet key"
     return None
 
