@@ -111,35 +111,35 @@
   <p class="text-muted">No personal keys yet. <a href="/keys/new">Create one</a>.</p>
   [end]
 
-  [if-any my_requests]
+  [if-any requests]
   <h2 class="h5 mt-4 mb-2">My requests</h2>
   <ul class="list-group mb-3">
-    [for my_requests]
+    [for requests]
     <li class="list-group-item d-flex justify-content-between align-items-start">
       <div>
-        [if-any my_requests.granted_h]
-        <span class="font-monospace">[my_requests.granted_h]</span>
-        [if-any my_requests.was_adjusted]
-        <span class="small text-muted">&middot; asked [my_requests.wanted_h]</span>
+        [if-any requests.granted_h]
+        <span class="font-monospace">[requests.granted_h]</span>
+        [if-any requests.was_adjusted]
+        <span class="small text-muted">&middot; asked [requests.wanted_h]</span>
         [end]
         [else]
-        <span class="font-monospace">[my_requests.wanted_h]</span>
+        <span class="font-monospace">[requests.wanted_h]</span>
         [end]
-        [if-any my_requests.project]
-        <span class="text-muted small">&middot; [my_requests.project]</span>
+        [if-any requests.project]
+        <span class="text-muted small">&middot; [requests.project]</span>
         [end]
-        [if-any my_requests.decision_reason]
-        <div class="small text-muted">[my_requests.decision_reason]</div>
+        [if-any requests.decision_reason]
+        <div class="small text-muted">[requests.decision_reason]</div>
         [end]
       </div>
       <div class="text-end">
-        [if-any my_requests.is_pending]
+        [if-any requests.is_pending]
         <span class="badge text-bg-secondary">waiting</span>
         [end]
-        [if-any my_requests.is_denied]
+        [if-any requests.is_denied]
         <span class="badge text-bg-danger">denied</span>
         [end]
-        [if-any my_requests.is_approved]
+        [if-any requests.is_approved]
         <span class="badge text-bg-success">approved</span>
         [end]
       </div>
@@ -150,7 +150,7 @@
 
   <h2 class="h5 mt-4 mb-2">Request a key</h2>
   <p class="text-muted small">
-    For work outside a project, or automation that needs its own identity.
+    For work outside a project, or a service that needs its own identity.
     If approved you create the key here &mdash; the secret is shown once, to
     you, and never passes through anyone else.
   </p>

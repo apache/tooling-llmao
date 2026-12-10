@@ -124,7 +124,7 @@ def test_my_keys_table_renders_a_personal_key():
         allowance=None,
         projects=[],
         approvals=[],
-        my_requests=[],
+        requests=[],
     )
     data["keys"] = rows
     html = _render("keys.ezt", data)
@@ -141,7 +141,7 @@ def test_my_keys_table_renders_when_there_are_none():
         allowance=None,
         projects=[],
         approvals=[],
-        my_requests=[],
+        requests=[],
     )
     data["keys"] = pages._key_rows([])
     html = _render("keys.ezt", data)
@@ -152,7 +152,7 @@ def test_service_keys_table_renders_a_service_key():
     pages = _pages()
     projectless = _service_key(token_id="tok-free", project="llmao:project:service", user="vishy", purpose="triage")  # noqa: S106
     rows = pages._key_rows([_service_key(), projectless], after_path="/keys/other")
-    data = _chrome(title="Service keys", can_create_automation=ezt.boolean(True))
+    data = _chrome(title="Service keys", can_create_service_key=ezt.boolean(True))
     data["keys"] = rows
     html = _render("keys_other.ezt", data)
     assert "gofannon" in html
@@ -167,7 +167,7 @@ def test_service_keys_table_renders_a_service_key():
 
 def test_service_keys_table_renders_when_there_are_none():
     pages = _pages()
-    data = _chrome(title="Service keys", can_create_automation=ezt.boolean(False))
+    data = _chrome(title="Service keys", can_create_service_key=ezt.boolean(False))
     data["keys"] = pages._key_rows([])
     html = _render("keys_other.ezt", data)
     assert "No service keys" in html

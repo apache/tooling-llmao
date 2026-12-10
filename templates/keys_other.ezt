@@ -5,7 +5,7 @@
   [include "admin-nav.ezt"]
   <div class="d-flex justify-content-between align-items-center mb-3">
     <h1 class="h3 mb-0">Service keys</h1>
-    [if-any can_create_automation]
+    [if-any can_create_service_key]
     <a class="btn btn-outline-primary btn-sm" href="/keys/other/new">
       <i class="bi bi-plus-lg"></i> Create service key
     </a>
@@ -13,8 +13,8 @@
   </div>
 
   <p class="text-muted small">
-    Keys with no human at the keyboard: for a project's scripts, or for
-    automation outside any project after an approved request. The secret is
+    Keys with no human at the keyboard: for a project's scripts, or for a
+    service outside any project after an approved request. The secret is
     shown only once at creation; <strong>Created by</strong> is who saw it
     and who to ask. Any PMC member of the project may revoke one.
   </p>
@@ -59,7 +59,7 @@
   </div>
   [else]
   <p class="text-muted">No service keys yet.
-    [if-any can_create_automation]
+    [if-any can_create_service_key]
     <a href="/keys/other/new">Create one</a>.
     [end]
   </p>

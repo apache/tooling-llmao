@@ -83,7 +83,7 @@ def test_help_template_uses_the_page_frame(tmp_path):
         restarted_at="",
         repo="https://example.test/llmao",
         commit="abc",
-        can_create_automation=ezt.boolean(False),
+        can_create_service_key=ezt.boolean(False),
     )
     template = ezt.Template(str(THIS_DIR / "templates" / "help.ezt"), base_format=ezt.FORMAT_HTML)
     buf = io.StringIO()
@@ -194,7 +194,7 @@ def _frame(**extra):
         restarted_at="",
         repo="https://example.test/llmao",
         commit="abc",
-        can_create_automation=ezt.boolean(False),
+        can_create_service_key=ezt.boolean(False),
     )
     data.update(extra)
     return Box(data)

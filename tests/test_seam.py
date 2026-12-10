@@ -128,10 +128,10 @@ def test_personal_key_create_list_revoke_mock():
         assert created.info.user == "jdoe"
         assert created.info.tier == "project"
         assert not created.info.is_service
-        keys = await seam.list_my_keys(ident)
+        keys = await seam.keys_of(ident)
         assert len(keys) == 1
         await seam.revoke_key(ident, keys[0].token_id)
-        assert await seam.list_my_keys(ident) == []
+        assert await seam.keys_of(ident) == []
 
     asyncio.run(run())
 
@@ -151,7 +151,7 @@ def test_a_service_key_carries_its_creator_as_its_user():
         listed = await seam.list_service_keys(admin, "airflow")
         assert [k.user for k in listed] == ["chair"]
         # And it is among the keys the creator made.
-        assert [k.purpose for k in await seam.list_my_keys(admin)] == ["INFRA-123-ci"]
+        assert [k.purpose for k in await seam.keys_of(admin)] == ["INFRA-123-ci"]
 
     asyncio.run(run())
 
@@ -200,7 +200,7 @@ def test_who_may_revoke_a_key():
         # A site admin revokes a key in a project they are not in.
         other = await seam.create_personal_key(alice, "airflow", "desk")
         assert (await seam.revoke_key(root, other.info.token_id)).token_id == other.info.token_id
-        assert await seam.list_my_keys(alice) == []
+        assert await seam.keys_of(alice) == []
 
     asyncio.run(run())
 
@@ -336,7 +336,7 @@ def test_overview_ensures_team():
     asyncio.run(run())
 
 
-def test_overview_people_automation_and_by_person():
+def test_overview_people_service_keys_and_by_person():
     async def run():
         seam, _, backend = _seam()
         admin = Identity(uid="chair", projects=[], committees=["airflow"])

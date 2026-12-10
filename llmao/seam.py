@@ -189,13 +189,13 @@ def _aggregate_keys(
     largest single consumer, which hiding it in a person's row would obscure.
     """
     people = 0.0
-    automation = 0.0
+    service = 0.0
     by_uid: dict[str, list] = {}
-    auto_rows: list[ServiceKeyRow] = []
+    service_rows: list[ServiceKeyRow] = []
     for k in keys:
         if k.is_service:
-            automation += k.spend
-            auto_rows.append(
+            service += k.spend
+            service_rows.append(
                 ServiceKeyRow(
                     token_id=k.token_id,
                     purpose=k.purpose or "",
@@ -213,8 +213,8 @@ def _aggregate_keys(
             by_uid[uid][1] += 1
     by_person = [PersonSpendRow(uid=uid, spend=round(vals[0], 6), key_count=vals[1]) for uid, vals in by_uid.items()]
     by_person.sort(key=lambda r: (-r.spend, r.uid))
-    auto_rows.sort(key=lambda r: (-r.spend, r.token_id))
-    return round(people, 6), round(automation, 6), by_person, auto_rows
+    service_rows.sort(key=lambda r: (-r.spend, r.token_id))
+    return round(people, 6), round(service, 6), by_person, service_rows
 
 
 def _tokens_short(n) -> str:
@@ -263,7 +263,7 @@ class Seam:
         project = (project or "").strip()
         info = await self._backend.teams.ensure(project)
         keys = await self._backend.keys.find(project=project, size=100)
-        people, automation, by_person, auto_keys = _aggregate_keys(keys)
+        people, service, by_person, service_keys = _aggregate_keys(keys)
         return ProjectOverview(
             project=project,
             is_steward=identity.admin_of(project),
@@ -274,10 +274,10 @@ class Seam:
             budget_duration=info.budget_duration,
             grantor=info.grantor,
             people_spend=people,
-            service_spend=automation,
+            service_spend=service,
             by_person=by_person,
-            service_keys=auto_keys,
-            service_key_count=len(auto_keys),
+            service_keys=service_keys,
+            service_key_count=len(service_keys),
         )
 
     @require_member
@@ -317,7 +317,7 @@ class Seam:
         reason: str,
         project: str | None = None,
     ):
-        """Someone asks for a key outside a project, or for automation.
+        """Someone asks for a key outside a project, or for a service.
 
         No project gate: a projectless key belongs to nobody but the asker.
         A key FOR a project still goes through the admin queue, because the
@@ -438,7 +438,7 @@ class Seam:
             return
         raise AuthzError("That is not yours to acknowledge.")
 
-    async def my_requests(self, identity: Identity) -> list:
+    async def requests_of(self, identity: Identity) -> list:
         """This person's own requests, newest first.
 
         Shown where they asked, so an answer finds them without an email.
@@ -558,7 +558,12 @@ class Seam:
         # Largest first: the row a PMC is looking for is the one at the top.
         return sorted(acc.values(), key=lambda e: -e.tokens)
 
-    async def list_my_keys(self, identity: Identity) -> list[KeyInfo]:
+    async def keys_of(self, identity: Identity) -> list[KeyInfo]:
+        """Every key this person created, service keys included.
+
+        A key's user is its creator, so one question to LiteLLM answers it.
+        No authz decision: a person always sees their own keys.
+        """
         return await self._backend.keys.find(user=identity.uid, size=100)
 
     # The home page's two questions about a person's progress: has a key,
@@ -569,7 +574,7 @@ class Seam:
     async def has_requests(self, identity: Identity) -> bool:
         return await self._backend.metering.has_requests(identity.uid)
 
-    async def my_key_usage(self, identity: Identity) -> dict[str, int]:
+    async def key_usage_of(self, identity: Identity) -> dict[str, int]:
         """Tokens drawn per key, this week.
 
         The allowance above is per person; this is what each key contributed
@@ -587,7 +592,7 @@ class Seam:
     def actionable_key_approvals(requests: list) -> list[Box]:
         """Approvals from an already-fetched list.
 
-        Same filter as my_key_approvals, without the read. My Keys needs both
+        Same filter as key_approvals_of, without the read. My Keys needs both
         this and the person's own requests, so the page fetches once and
         derives both.
         """
@@ -604,7 +609,7 @@ class Seam:
             if r.is_actionable()
         ]
 
-    async def my_key_approvals(self, identity: Identity) -> list[Box]:
+    async def key_approvals_of(self, identity: Identity) -> list[Box]:
         """Approved key requests this person can still exercise.
 
         Expired and consumed approvals are filtered here rather than in the
@@ -675,7 +680,7 @@ class Seam:
         await self._backend.requests.save(req)
         return created
 
-    async def my_allowance(self, identity: Identity):
+    async def allowance_of(self, identity: Identity):
         """This committer's rolling free-tier allowance.
 
         No authz decision: a principal always sees their own draw. Project
@@ -683,7 +688,7 @@ class Seam:
         """
         return await self._backend.metering.allowance(identity.uid)
 
-    async def my_project_usage(self, identity: Identity) -> list[Box]:
+    async def project_usage_of(self, identity: Identity) -> list[Box]:
         """Per-project draw for the projects this committer belongs to.
 
         Tokens and dollars are kept as separate fields deliberately. Tokens on

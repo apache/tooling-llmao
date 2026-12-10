@@ -23,7 +23,7 @@ answer is visible where the asking happened.
 
   CAPACITY  a PMC wants a larger weekly token allocation. Approving writes
             the new cap to the team.
-  KEY       someone wants a key outside a project, or automation that needs
+  KEY       someone wants a key outside a project, or a service that needs
             its own identity. Approving does NOT create the key -- it records
             permission to create one, with fixed parameters, which the
             requester then exercises themselves. The secret is revealed once,

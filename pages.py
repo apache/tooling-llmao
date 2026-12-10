@@ -343,8 +343,8 @@ async def basic_info(title: str = "llmao") -> Box:
         basic.is_site_admin = ezt.boolean(is_site_admin)
         basic.admin_at_heart = ezt.boolean(auth.is_site_admin(client_session, APP.cfg))
         basic.as_user = ezt.boolean(auth.acting_as_user(client_session))
-        # Other Keys nav + automation mint (provisional: PMC or site admin).
-        basic.can_create_automation = ezt.boolean(is_site_admin or bool(committees))
+        # Service keys nav + creation (provisional: PMC or site admin).
+        basic.can_create_service_key = ezt.boolean(is_site_admin or bool(committees))
         if is_site_admin:
             admin_names = projects
         else:
@@ -359,7 +359,7 @@ async def basic_info(title: str = "llmao") -> Box:
         basic.is_site_admin = ezt.boolean(False)
         basic.admin_at_heart = ezt.boolean(False)
         basic.as_user = ezt.boolean(False)
-        basic.can_create_automation = ezt.boolean(False)
+        basic.can_create_service_key = ezt.boolean(False)
         basic.admin_projects = []
 
     basic.commit = COMMIT
@@ -1509,29 +1509,29 @@ async def keys_list(result):
     in a cron job.
     """
     ident = await current_identity(APP.cfg)
-    keys = await APP.seam.list_my_keys(ident)
+    keys = await APP.seam.keys_of(ident)
     result["keys"] = _key_rows(
         keys,
         after_path="/keys",
-        used_by_token=await APP.seam.my_key_usage(ident),
+        used_by_token=await APP.seam.key_usage_of(ident),
     )
     result.has_project_keys = ezt.boolean(any(k.project not in PRETEND_PROJECTS for k in keys))
 
     # A page that fails because the allowance could not be read is worse than
     # one that renders without it: the keys are what the person came for.
     try:
-        result.allowance = _allowance_row(await APP.seam.my_allowance(ident))
+        result.allowance = _allowance_row(await APP.seam.allowance_of(ident))
     except BackendUnavailableError:
         result.allowance = None
 
     try:
-        result.projects = await APP.seam.my_project_usage(ident)
+        result.projects = await APP.seam.project_usage_of(ident)
     except BackendUnavailableError:
         result.projects = []
 
     # One read, two views: the approvals are a filter of the same list.
     try:
-        mine = await APP.seam.my_requests(ident)
+        mine = await APP.seam.requests_of(ident)
     except BackendUnavailableError:
         mine = []
 
@@ -1555,7 +1555,7 @@ async def keys_list(result):
 
     # Answers appear where the asking happened, so nobody has to find an
     # email to learn they were turned down.
-    result.my_requests = _request_rows(mine)
+    result.requests = _request_rows(mine)
     return result
 
 
@@ -2387,7 +2387,7 @@ async def keys_other_list(result):
     other people's service keys learned nothing and could act on none of
     it. The URL is unchanged so existing links keep working.
     """
-    if not result.can_create_automation:
+    if not result.can_create_service_key:
         raise AuthzError("Service keys are limited to PMC members and site admins.")
     result.admin_nav = "keys"  # the pills show only to a site admin; a PMC member sees the list alone
     ident = await current_identity(APP.cfg)
@@ -2479,7 +2479,7 @@ async def do_create_approved_key():
 @APP.use_template(TEMPLATES / "key_create_other.ezt")
 @page(title="Create service key")
 async def keys_other_new_form(result):
-    if not result.can_create_automation:
+    if not result.can_create_service_key:
         raise AuthzError("Only PMC members and site admins may create service keys.")
     return result
 

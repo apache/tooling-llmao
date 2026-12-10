@@ -9,7 +9,7 @@
     you are recorded as its creator, and any PMC member may revoke it.
   </p>
 
-  [if-any can_create_automation]
+  [if-any can_create_service_key]
   <form method="post" action="/do-create-other-key" class="vstack gap-3">
     <div>
       <label class="form-label" for="project">Project</label>
@@ -28,7 +28,7 @@
       <div class="form-text">Optional label; include a ticket id when useful.</div>
     </div>
     <div class="d-flex gap-2">
-      <button type="submit" class="btn btn-primary">Create automation key</button>
+      <button type="submit" class="btn btn-primary">Create service key</button>
       <a class="btn btn-outline-secondary" href="/keys/other">Cancel</a>
     </div>
   </form>
