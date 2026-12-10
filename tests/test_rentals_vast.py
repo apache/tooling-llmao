@@ -106,8 +106,8 @@ def test_a_server_no_rental_names_stays_awaiting():
 def _vast_cfg(*, providers=None, fleet_vast=None, host="127.0.0.1"):
     fleet = {
         "hosts": {host: [["gemma4-26b", 8001]]},
-        "key": "test-fleet-key",
-        "vllm_api_salt": "test-vllm-salt",
+        "key": "test-fleet-key-xxxxxxxxxxxxxxxxxx",
+        "vllm_api_salt": "test-vllm-salt-xxxxxxxxxxxxxxxxxx",
         **FLEET_KNOBS,
     }
     if fleet_vast is not None:
@@ -164,8 +164,8 @@ def test_validate_fleet_vast_ok():
         {
             "fleet": {
                 "hosts": {"127.0.0.1": [["gemma4-26b", 8001]]},
-                "key": "test-fleet-key",
-                "vllm_api_salt": "test-vllm-salt",
+                "key": "test-fleet-key-xxxxxxxxxxxxxxxxxx",
+                "vllm_api_salt": "test-vllm-salt-xxxxxxxxxxxxxxxxxx",
                 "vast": {"api_key": "abc"},
                 **FLEET_KNOBS,
             },
@@ -182,8 +182,8 @@ def test_refresh_uses_dotted_api_key():
         {
             "fleet": {
                 "hosts": {"203.0.113.10": [["gemma4-26b", 8001]]},
-                "key": "test-fleet-key",
-                "vllm_api_salt": "test-vllm-salt",
+                "key": "test-fleet-key-xxxxxxxxxxxxxxxxxx",
+                "vllm_api_salt": "test-vllm-salt-xxxxxxxxxxxxxxxxxx",
                 **FLEET_KNOBS,
             },
             "providers": {"vast": {"api_key": "secret"}},

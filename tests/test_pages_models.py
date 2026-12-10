@@ -309,7 +309,7 @@ def test_apply_rental_approval_reports_the_models_and_refuses_a_bad_form():
     pages = _app()
     fleet = _fleet(_server("gemma"))
     fleet.cfg.fleet.hosts = {}
-    fleet.cfg.fleet.vllm_api_salt = "test-vllm-salt"
+    fleet.cfg.fleet.vllm_api_salt = "test-vllm-salt-xxxxxxxxxxxxxxxxxx"
     fleet.models = {m.model_name: m for m in load_models(EXAMPLE)}
     ok, msg = pages.apply_rental_approval(fleet, "", ["gemma4-26b"])
     assert not ok and "No host" in msg
