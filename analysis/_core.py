@@ -44,6 +44,7 @@ import csv
 import datetime as dt
 import hashlib
 import json
+import os
 import pathlib
 import re
 import sqlite3
@@ -518,6 +519,9 @@ FROM current_verdicts v GROUP BY v.fingerprint, v.prompt_hash;
 
 class Store:
     def __init__(self, directory: pathlib.Path):
+        # The store holds prompt exemplars, so keep its directory and database
+        # off other local accounts regardless of the umask this inherited.
+        os.umask(0o077)
         directory.mkdir(parents=True, exist_ok=True)
         self.path = directory / DB_NAME
         self.db = sqlite3.connect(self.path)

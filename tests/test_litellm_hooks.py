@@ -196,6 +196,20 @@ def test_absent_directory_is_not_created(unbuilt, monkeypatch, tmp_path):
     assert not missing.exists()
 
 
+def test_the_prompt_log_tightens_the_umask_before_it_writes(unbuilt, monkeypatch, tmp_path):
+    """The gzip rotation file is not opened by _opener, so the umask has to cover it."""
+    seen = []
+
+    def spy(mask):
+        seen.append(mask)
+        return 0o022
+
+    monkeypatch.setattr(litellm_hooks.os, "umask", spy)
+    _settings(monkeypatch, dir=str(tmp_path))
+    _ = litellm_hooks.prompt_log
+    assert seen == [0o077]
+
+
 def test_built_once(unbuilt, monkeypatch, tmp_path):
     _settings(monkeypatch, dir=str(tmp_path))
     first = litellm_hooks.prompt_log

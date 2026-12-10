@@ -389,6 +389,12 @@ class PromptLog(CustomLogger):
 
     def __init__(self, directory: Path, retention_days: int):
         super().__init__()
+        # The records hold prompts. The live day file is opened 0600 by
+        # _opener, but loguru's gzip rotation writes prompts-<day>.jsonl.gz
+        # through its own opener, which we cannot set. A tight umask keeps that
+        # compressed file, and anything else this process creates, off other
+        # local accounts even when the parent directory is more permissive.
+        os.umask(0o077)
         self.dir = directory
         self.retention_days = retention_days
         # loguru's default handler prints to stderr; a record there would

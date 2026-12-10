@@ -109,6 +109,20 @@ def _record(
     )
 
 
+def test_the_store_tightens_the_umask_before_it_creates_files(tmp_path, monkeypatch):
+    """The database is created with the process umask, which this tightens first."""
+    seen = []
+
+    def spy(mask):
+        seen.append(mask)
+        return 0o022
+
+    monkeypatch.setattr(_core.os, "umask", spy)
+    store = _core.Store(tmp_path / "analysis")
+    assert seen == [0o077]
+    store.close()
+
+
 def test_an_exemplar_is_re_picked_when_its_day_is_pruned(tmp_path):
     def write(day: str, *texts: str) -> None:
         lines = [json.dumps(_record(day, text=t)) for t in texts]
