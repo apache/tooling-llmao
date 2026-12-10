@@ -109,18 +109,19 @@ def _record(
     )
 
 
-def test_the_store_tightens_the_umask_before_it_creates_files(tmp_path, monkeypatch):
-    """The database is created with the process umask, which this tightens first."""
-    seen = []
-
-    def spy(mask):
-        seen.append(mask)
-        return 0o022
-
-    monkeypatch.setattr(_core.os, "umask", spy)
-    store = _core.Store(tmp_path / "analysis")
-    assert seen == [0o077]
+def test_the_store_directory_and_database_are_private(tmp_path):
+    """The directory is 0700 and the database file is 0600, whatever the umask was."""
+    directory = tmp_path / "analysis"
+    store = _core.Store(directory)
     store.close()
+    assert (directory / "prompts.db").is_file()
+    if sys.platform != "win32":
+        assert oct(directory.stat().st_mode & 0o777) == "0o700"
+        assert oct((directory / "prompts.db").stat().st_mode & 0o777) == "0o600"
+        for suffix in ("-wal", "-shm"):
+            sidecar = directory / f"prompts.db{suffix}"
+            if sidecar.exists():
+                assert oct(sidecar.stat().st_mode & 0o777) == "0o600"
 
 
 def test_an_exemplar_is_re_picked_when_its_day_is_pruned(tmp_path):

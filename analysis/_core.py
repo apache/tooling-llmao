@@ -519,14 +519,20 @@ FROM current_verdicts v GROUP BY v.fingerprint, v.prompt_hash;
 
 class Store:
     def __init__(self, directory: pathlib.Path):
-        # The store holds prompt exemplars, so keep its directory and database
-        # off other local accounts regardless of the umask this inherited.
-        os.umask(0o077)
-        directory.mkdir(parents=True, exist_ok=True)
+        # The store holds prompt exemplars. The directory and the database
+        # file are set private here, rather than by changing the process
+        # umask, which would stay in effect for everything created after.
+        directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        os.chmod(directory, 0o700)
         self.path = directory / DB_NAME
         self.db = sqlite3.connect(self.path)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
+        os.chmod(self.path, 0o600)
+        for suffix in ("-wal", "-shm"):
+            sidecar = self.path.with_name(self.path.name + suffix)
+            if sidecar.exists():
+                os.chmod(sidecar, 0o600)
         # No migrations while this is R&D: a store whose tables are out of
         # date is deleted and rebuilt. The views are recreated at every
         # open, so a change to them reaches a store without that. The one

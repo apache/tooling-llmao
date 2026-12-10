@@ -25,7 +25,9 @@ the false-positive cases matter more than the one it exists to catch.
 
 import asyncio
 import datetime as dt
+import gzip
 import json
+import sys
 import types
 
 import litellm
@@ -196,18 +198,17 @@ def test_absent_directory_is_not_created(unbuilt, monkeypatch, tmp_path):
     assert not missing.exists()
 
 
-def test_the_prompt_log_tightens_the_umask_before_it_writes(unbuilt, monkeypatch, tmp_path):
-    """The gzip rotation file is not opened by _opener, so the umask has to cover it."""
-    seen = []
-
-    def spy(mask):
-        seen.append(mask)
-        return 0o022
-
-    monkeypatch.setattr(litellm_hooks.os, "umask", spy)
-    _settings(monkeypatch, dir=str(tmp_path))
-    _ = litellm_hooks.prompt_log
-    assert seen == [0o077]
+def test_a_rotated_prompt_log_is_gzipped_and_private(tmp_path):
+    """loguru's own gz compression follows the umask; this archive is set to 0600."""
+    source = tmp_path / "prompts-2026-12-09.jsonl"
+    source.write_bytes(b'{"call_id": "call-1"}\n')
+    litellm_hooks._gzip_private(str(source))
+    archive = tmp_path / "prompts-2026-12-09.jsonl.gz"
+    assert not source.exists()
+    with gzip.open(archive, "rb") as compressed:
+        assert compressed.read() == b'{"call_id": "call-1"}\n'
+    if sys.platform != "win32":
+        assert oct(archive.stat().st_mode & 0o777) == "0o600"
 
 
 def test_built_once(unbuilt, monkeypatch, tmp_path):
