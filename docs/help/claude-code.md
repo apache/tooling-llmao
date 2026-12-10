@@ -9,6 +9,7 @@ export ANTHROPIC_AUTH_TOKEN="$LLMAO_KEY"
 [end]export CLAUDE_CODE_MAX_CONTEXT_TOKENS=[model.claude_context]
 export CLAUDE_CODE_MAX_OUTPUT_TOKENS=[model.claude_output]
 export CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1
+export ENABLE_TOOL_SEARCH=false
 export MODEL=[model.id]
 for v in ANTHROPIC_MODEL ANTHROPIC_DEFAULT_OPUS_MODEL ANTHROPIC_DEFAULT_SONNET_MODEL \
          ANTHROPIC_DEFAULT_HAIKU_MODEL CLAUDE_CODE_SUBAGENT_MODEL; do
@@ -31,6 +32,8 @@ Prefer a model that does not think before it answers. A model that reasons befor
 
 `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` turns off update checks, telemetry, and error reports, which do not go through the gateway.
 
+`ENABLE_TOOL_SEARCH=false` turns off tool search, which has Claude Code hold back tool definitions for the model to load on demand. Before Claude Code v2.1.304, tool search was off behind an `ANTHROPIC_BASE_URL` gateway unless you turned it on. Since then it is on by default, and it has to be turned off here. With it off, every tool definition is sent with the request and counts against the context window.
+
 ## Keeping the settings
 
 To avoid exporting these in every shell, put them in the `env` block of `~/.claude/settings.json`. Claude Code applies them each time it starts, and other tools in your shell do not see them.
@@ -48,7 +51,8 @@ To avoid exporting these in every shell, put them in the `env` block of `~/.clau
 [if-any model.effort]    "CLAUDE_CODE_EFFORT_LEVEL": "[model.effort]",
 [end]    "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "[model.claude_context]",
     "CLAUDE_CODE_MAX_OUTPUT_TOKENS": "[model.claude_output]",
-    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"
+    "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
+    "ENABLE_TOOL_SEARCH": "false"
   }
 }
 ```
