@@ -71,7 +71,7 @@ from llmao.fleet import (
     orphan_refusal,
     remove_refusal,
 )
-from llmao.models import VllmRecipe, catalog, model_available_for, model_in_service, ux_models
+from llmao.models import VllmRecipe, catalog, load_models, model_available_for, model_in_service, ux_models
 from llmao.planning import Advisor, days_to_read, summarise_capacity, summarise_demand, summarise_spend
 from llmao.prompt_log import log_dir
 from llmao.proxy.client import (
@@ -448,9 +448,9 @@ def _help_title(text: str, slug: str) -> str:
 
 
 # A help file that uses any of these is run through EZT first, with uid,
-# repo, commit and models as its data. basic_info() is not handed to an
+# repo, commit, models and model (the first of models) as its data. basic_info() is not handed to an
 # article: this small context is all a page gets.
-_HELP_EZT_MARKS = ("[if-any ", "[repo]", "[commit]", "[for models]")
+_HELP_EZT_MARKS = ("[if-any ", "[repo]", "[commit]", "[for models]", "[model.")
 
 # A harness's own system prompt and tool list run to several thousand
 # tokens, so a model with less context than this is no use in one, and the
@@ -466,6 +466,20 @@ _LARGE_OUTPUT = 32768
 # Enough models in a config block to show its shape; the Models page lists
 # the rest.
 HELP_MODEL_COUNT = 2
+
+# Claude Code's limits for a model: a modest output, and a context setting
+# that leaves the output and a margin inside the window (120000 and 8192
+# against 131072). It assumes a 200k window for any model it does not know.
+_CLAUDE_OUTPUT = 8192
+_CLAUDE_MARGIN = 2000
+
+
+def claude_effort(levels) -> str | None:
+    """The effort Claude Code must send a model that refuses its default, high; None when high is fine."""
+    levels = [str(v) for v in levels or ()]
+    if not levels or "high" in levels:
+        return None
+    return "medium" if "medium" in levels else levels[0]
 
 
 def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list:
@@ -485,13 +499,17 @@ def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list
         if not isinstance(window, int) or window < HELP_MIN_CONTEXT:
             continue
         candidates.append(m)
-    candidates.sort(key=lambda m: not m.get("tool_use"))  # stable: models.yaml order otherwise
+    # Tool-checked first, then one that answers without thinking first (a
+    # silent stream is what makes an agent give up and retry); models.yaml
+    # order otherwise, as the sort is stable.
+    candidates.sort(key=lambda m: (not m.get("tool_use"), bool(m.get("thinks_by_default"))))
     if fleet is not None:
         serving = [m for m in candidates if model_serving(fleet, m)]
         candidates = serving or candidates
     rows = []
     for m in candidates[:count]:
         window = m["context_window"]
+        claude_output = min(_CLAUDE_OUTPUT, window // 5)
         rows.append(
             Box(
                 id=m["model_name"],
@@ -500,6 +518,13 @@ def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list
                 output=_LARGE_OUTPUT if window >= _LARGE_WINDOW else window // 5,
                 vision=ezt.boolean("vision" in str(m.get("modality") or "")),
                 tools=ezt.boolean(bool(m.get("tool_use"))),
+                thinks=ezt.boolean(bool(m.get("thinks_by_default"))),
+                # Uncatalogued means unknown; Pi's switch is harmless on a model that ignores it.
+                reasoning=ezt.boolean(m.get("supports_thinking") is not False),
+                levels=", ".join(f"`{v}`" for v in m.get("reasoning_effort_levels") or ()),
+                effort=claude_effort(m.get("reasoning_effort_levels")),
+                claude_context=(window - claude_output) // 1000 * 1000 - _CLAUDE_MARGIN,
+                claude_output=claude_output,
             )
         )
     return rows
@@ -515,7 +540,8 @@ def help_article(slug: str, directory: pathlib.Path | None = None, uid=None, mod
     Raw HTML in the markdown is left intact. The files are committed here.
     A file that contains one of ``_HELP_EZT_MARKS`` is EZT first, with
     ``uid`` (from ``basic_info``, None when nobody is signed in), ``repo``,
-    ``commit`` and ``models`` (``help_models``). A literal ``[`` in that
+    ``commit``, ``models`` (``help_models``; the catalog's own when not
+    given) and ``model``, the first of them. A literal ``[`` in that
     file is written ``[[]``.
     """
     if not _HELP_SLUG.fullmatch(slug):
@@ -530,7 +556,9 @@ def help_article(slug: str, directory: pathlib.Path | None = None, uid=None, mod
         template = ezt.Template(compress_whitespace=0)
         template.parse(text, base_format=ezt.FORMAT_RAW)
         buf = io.StringIO()
-        template.generate(buf, Box(uid=uid, repo=REPO_URL, commit=COMMIT, models=list(models)))
+        # Without a fleet's say, the catalog's own first models show the shape.
+        models = list(models) or help_models(load_models(THIS_DIR / "models.yaml"))
+        template.generate(buf, Box(uid=uid, repo=REPO_URL, commit=COMMIT, models=models, model=models[0]))
         text = buf.getvalue()
     return Box(
         slug=slug,

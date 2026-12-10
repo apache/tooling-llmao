@@ -342,11 +342,14 @@ def test_grok_build_block_is_toml_and_runs_the_first_model():
     assert "grok --model gemma4-26b" in html.unescape(doc.html)
 
 
-@pytest.mark.parametrize("slug", ["opencode", "qwen-code", "grok-build"])
+@pytest.mark.parametrize("slug", ["opencode", "qwen-code", "grok-build", "claude-code", "codex", "pi"])
 def test_generated_pages_render_without_ezt_marks(slug):
     pages = _pages()
     doc = pages.help_article(slug, models=_all_models())
-    assert "[[]" not in doc.html and "[models." not in doc.html and "[for " not in doc.html
+    for mark in ("[[]", "[for ", "[if-any ", "[end]"):
+        assert mark not in doc.html, mark
+    # [model.<id>] is Grok Build's own TOML; an unrendered field has a name.
+    assert not re.search(r"\[models?\.\w+\]", doc.html)
 
 
 class _Seam:
@@ -374,3 +377,107 @@ def test_help_route_shows_what_the_fleet_is_serving(monkeypatch):
     # One model in the generated map: the one the fleet is serving.
     assert body.count("&quot;context&quot;:") == 1
     assert "&quot;qwen3-8b&quot;: {" in body
+
+
+@pytest.mark.parametrize(
+    ("levels", "effort"),
+    [
+        (None, None),
+        ([], None),
+        (["low", "high"], None),
+        (["xhigh", "medium", "low"], "medium"),
+        (["xhigh", "low"], "xhigh"),
+    ],
+)
+def test_claude_effort_only_when_high_is_refused(levels, effort):
+    assert _pages().claude_effort(levels) == effort
+
+
+def _models_named(*names):
+    return [r for r in _all_models() if r.id in names]
+
+
+def _claude_code(models):
+    doc = _pages().help_article("claude-code", models=models)
+    return doc, json.loads(_code_blocks(doc, "json")[0])["env"]
+
+
+def test_claude_code_follows_a_model_that_takes_the_default_effort():
+    doc, env = _claude_code(_models_named("gemma4-26b"))
+    assert {env[k] for k in env if k.endswith("_MODEL")} == {"gemma4-26b"}
+    assert "CLAUDE_CODE_EFFORT_LEVEL" not in env
+    assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "120000"
+    assert env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "8192"
+    assert "export MODEL=gemma4-26b" in html.unescape(doc.html)
+    assert "EFFORT_LEVEL=" not in html.unescape(doc.html)
+
+
+def test_claude_code_follows_a_thinking_model_that_refuses_high():
+    doc, env = _claude_code(_models_named("qwen3.8-27b"))
+    assert env["ANTHROPIC_MODEL"] == "qwen3.8-27b"
+    assert env["CLAUDE_CODE_EFFORT_LEVEL"] == "medium"
+    text = html.unescape(doc.html)
+    assert "export CLAUDE_CODE_EFFORT_LEVEL=medium" in text
+    assert "expect the odd retry" in text
+
+
+def test_claude_code_limits_fit_a_small_window():
+    _, env = _claude_code(_models_named("qwen3-8b"))
+    context, output = int(env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"]), int(env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"])
+    assert (context, output) == (30000, 8192)
+    assert context + output < 40960
+
+
+def test_codex_block_is_toml_on_the_first_model():
+    pages = _pages()
+    doc = pages.help_article("codex", models=_models_named("qwen3-8b"))
+    config = tomllib.loads(_code_blocks(doc, "toml")[0])
+    assert config["model"] == "qwen3-8b" and config["model_provider"] == "llmao"
+    assert "codex -m qwen3-8b" in html.unescape(doc.html)
+
+
+def test_without_models_a_page_uses_the_catalog():
+    doc = _pages().help_article("codex")
+    assert tomllib.loads(_code_blocks(doc, "toml")[0])["model"] == _all_models()[0].id
+
+
+def test_pi_models_json_is_json_with_the_serving_models():
+    pages = _pages()
+    doc = pages.help_article("pi", models=_models_named("gemma4-26b", "qwen3-8b"))
+    (block,) = [b for b in _code_blocks(doc, "json") if '"providers"' in b]
+    declared = json.loads(block)["providers"]["llmao"]["models"]
+    assert declared == [
+        {
+            "id": "gemma4-26b",
+            "name": "Gemma 4 26B-A4B",
+            "reasoning": True,
+            "input": ["text", "image"],
+            "contextWindow": 131072,
+            "maxTokens": 32768,
+        },
+        {
+            "id": "qwen3-8b",
+            "name": "Qwen3 8B",
+            "reasoning": True,
+            "input": ["text"],
+            "contextWindow": 40960,
+            "maxTokens": 8192,
+        },
+    ]
+
+
+def test_pi_marks_a_model_that_cannot_think():
+    row = Box(_models_named("qwen3-8b")[0])
+    row.reasoning = None
+    doc = _pages().help_article("pi", models=[row])
+    (block,) = [b for b in _code_blocks(doc, "json") if '"providers"' in b]
+    assert json.loads(block)["providers"]["llmao"]["models"][0]["reasoning"] is False
+
+
+def test_every_help_page_renders_its_marks():
+    pages = _pages()
+    for path in sorted(pages.HELP_DIR.glob("*.md")):
+        doc = pages.help_article(path.stem)
+        for mark in ("[[]", "[for ", "[if-any ", "[if-index ", "[end]"):
+            assert mark not in doc.html, (path.name, mark)
+        assert not re.search(r"\[models?\.\w+\]", doc.html), path.name

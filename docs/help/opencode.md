@@ -73,19 +73,19 @@ entries, each connected separately. Name them so the picker is readable:
     "name": "Apache LLMAO - NetBeans",
     "package": "@opencode/ai/providers/openai-compatible",
     "settings": { "baseURL": "https://llm.apache.org/v1" },
-    "models": { "gemma4-26b": { "name": "Gemma 4 26B-A4B" } }
+    "models": { "[model.id]": { "name": "[model.name]" } }
   },
   "llmao-tooling": {
     "name": "Apache LLMAO - Tooling",
     "package": "@opencode/ai/providers/openai-compatible",
     "settings": { "baseURL": "https://llm.apache.org/v1" },
-    "models": { "gemma4-26b": { "name": "Gemma 4 26B-A4B" } }
+    "models": { "[model.id]": { "name": "[model.name]" } }
   }
 }
 ```
 
 Run `/connect` once for each. Models are then selected as
-`llmao-netbeans/gemma4-26b`, so the project is visible in the model name.
+`llmao-netbeans/[model.id]`, so the project is visible in the model name.
 
 ## Which model
 
