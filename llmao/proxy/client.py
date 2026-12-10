@@ -251,7 +251,10 @@ def _normalize_key_obj(raw: Any) -> KeyInfo:
     tier_raw = meta.get("tier")
     tier = tier_raw and str(tier_raw)
 
-    last = raw.get("last_used") or raw.get("last_active") or raw.get("updated_at") or raw.get("last_refreshed_at")
+    # updated_at and last_refreshed_at move whenever the row is written,
+    # including the moment the key is created. Only a call sets last_used;
+    # LiteLLM also sends that instant as last_active.
+    last = raw.get("last_used") or raw.get("last_active")
     if last is not None and not isinstance(last, str):
         last = str(last)
     created = raw.get("created_at")
