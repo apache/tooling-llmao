@@ -217,14 +217,22 @@ def validate_fleet(cfg: Any, *, models: list) -> None:
     # The bearer salt is checked here, once; every mint after this trusts it
     # (intent.derive_vllm_api_key). An empty or placeholder salt would HMAC
     # to a public bearer and start vLLM with no auth on a public port.
+    # Both the salt and the fleet key are shared secrets. A short one is as
+    # weak as the placeholder, so the length is checked too: 32 characters is
+    # what the key generator and the Puppet eyaml both produce.
+    min_secret_len = 32
     salt = cfg.fleet.get("vllm_api_salt")
     if not isinstance(salt, str) or not salt.strip() or salt.strip().startswith("CHANGE_ME"):
         raise ValueError("config.yaml: fleet.vllm_api_salt is missing or CHANGE_ME")
+    if len(salt.strip()) < min_secret_len:
+        raise ValueError(f"config.yaml: fleet.vllm_api_salt must be at least {min_secret_len} characters")
     # The fleet key likewise: provisioning.fetch_refusal compares against it
     # on every config fetch and trusts that it is set.
     key = cfg.fleet.get("key")
     if not isinstance(key, str) or not key.strip() or key.strip().startswith("CHANGE_ME"):
         raise ValueError("config.yaml: fleet.key is missing or CHANGE_ME")
+    if len(key.strip()) < min_secret_len:
+        raise ValueError(f"config.yaml: fleet.key must be at least {min_secret_len} characters")
     _validate_servers_hook(cfg.fleet.get("servers_hook"))
     validate_models(models)
     warn_deprecated(models)

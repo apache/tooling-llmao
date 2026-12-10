@@ -34,23 +34,23 @@ from llmao.intent import (
 from llmao.models import VllmRecipe, load_models
 from tests.test_fleet import EXAMPLE, _cfg
 
-# HMAC-SHA256("test-vllm-salt", "llmao.vllm.api_key\n203.0.113.10\n8001")
-_GOLDEN = "sk-vllm-YU9F3Sgfr-gNOZKZHGc84-cbgua6IiDkhr3XlaX35Tc"
+# HMAC-SHA256("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "llmao.vllm.api_key\n203.0.113.10\n8001")
+_GOLDEN = "sk-vllm-N_2OjSQSH8eA9LLMQRoF9pgmcX8-Og5RsBJcGCtPErU"
 
 
 def test_golden_vector():
-    assert derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 8001) == _GOLDEN
+    assert derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 8001) == _GOLDEN
 
 
 def test_port_changes_key():
-    a = derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 8001)
-    b = derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 8002)
+    a = derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 8001)
+    b = derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 8002)
     assert a != b
     assert a.startswith("sk-vllm-")
 
 
 def test_normalizes_v4mapped_host():
-    assert derive_vllm_api_key("test-vllm-salt", "::ffff:203.0.113.10", 8001) == _GOLDEN
+    assert derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "::ffff:203.0.113.10", 8001) == _GOLDEN
 
 
 def test_the_salt_is_checked_at_startup_not_at_mint():
@@ -82,11 +82,27 @@ def test_the_fleet_key_is_checked_at_startup():
             validate_fleet(cfg, models=models)
 
 
+def test_a_short_salt_and_a_short_fleet_key_are_refused():
+    """31 characters is still a placeholder-sized secret. 32 is the minimum."""
+    from llmao.fleet import validate_fleet
+
+    models = load_models(EXAMPLE)
+    short = "x" * 31
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8001]]})
+    cfg.fleet.vllm_api_salt = short
+    with pytest.raises(ValueError, match=r"vllm_api_salt must be at least 32"):
+        validate_fleet(cfg, models=models)
+    cfg = _cfg({"203.0.113.101": [["qwen3-8b", 8001]]})
+    cfg.fleet.key = short
+    with pytest.raises(ValueError, match=r"fleet\.key must be at least 32"):
+        validate_fleet(cfg, models=models)
+
+
 def test_the_mint_still_refuses_a_bad_host_or_port():
     with pytest.raises(ValueError, match="host is empty"):
-        derive_vllm_api_key("test-vllm-salt", "", 8001)
+        derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "", 8001)
     with pytest.raises(ValueError, match="positive int"):
-        derive_vllm_api_key("test-vllm-salt", "203.0.113.10", 0)
+        derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.10", 0)
 
 
 def test_host_row_still_reads_the_deprecated_fourth_element():
@@ -127,7 +143,7 @@ def test_a_host_row_is_one_intended_deployment_with_its_recipe_and_bearer():
     assert (one.host, one.listen_port, one.name, one.model_name) == ("203.0.113.101", 8003, "rental-a", "qwen3-8b")
     assert one.key.url == "http://203.0.113.101:8003"
     assert one.key.model_name == "qwen3-8b"
-    assert one.api_key == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8003)
+    assert one.api_key == derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.101", 8003)
     assert one.recipe == VllmRecipe.from_model(_by_name()["qwen3-8b"])
     assert one.recipe.hf_model == "Qwen/Qwen3-8B-FP8"
     assert one.provider is None and one.api_base is None
