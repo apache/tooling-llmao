@@ -130,10 +130,25 @@ log files and the fleet.
 
 ### A key
 
-1. On `/keys` a person picks a project and a purpose. A personal key
-   binds the ASF uid to the project's team; an automation key is
-   team-scoped, and who may create one is an open policy question
-   (#94). Automation keys are listed for site admins as Service keys.
+1. On `/keys` a person picks a project and a purpose. What kind of key
+   it is, is its **tier** (`metadata.tier`): a *project* key draws on
+   the project's share, a *free-tier* key on the person's own allowance,
+   and a *service* key is one with no human at the keyboard, made for a
+   script after an admin approved the request or made by an admin
+   directly; who may create one is an open policy question (#94). Every
+   key, whatever its tier, carries as its `user_id` the person who
+   created it and saw the secret: that is who to ask about it, and what
+   makes "the keys I created" one question. (Before 2026-12 a service
+   key was defined as a key with no user, which hid every service key
+   made through an approval from the Service keys page and left nobody
+   but its creator able to revoke it. Keys from before 2026-10 carry no
+   tier; until their rows are backfilled, no tier reads as project when
+   the key has a user and service when it has none.) My keys lists the
+   keys whose user is the person, service ones labelled as such. Service
+   keys lists every service key in the fleet to a site admin, from one
+   listing that no membership of theirs narrows, and a project's own to
+   its PMC members. A site admin may revoke any key, a PMC member any
+   key of their project, a person their own.
 2. The seam hands the request to `LiteLLMBackend` (`llmao/proxy/client.py`),
    which speaks LiteLLM's admin API with the master key over async
    httpx. The project is a LiteLLM team whose alias is the project's

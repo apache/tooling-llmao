@@ -284,20 +284,32 @@ Two consequences worth stating plainly.
 **llmao has to start creating memberships.** Per-member scope fires only
 when a `LiteLLM_TeamMembership` row exists for the pair: `get_team_membership`
 returning `None` means no restriction, and setting `user_id` on a key does
-not create one. So llmao calls `/team/member_add` when a person first gets
-a key in a project, and `/team/member_update` when a grant changes. This is
-new work, though less than the per-key alternative, and the endpoints are
-admin-only, which llmao's master key satisfies.
+not create one. So llmao would call `/team/member_add` when a person first
+gets a key in a project, and `/team/member_update` when a grant changes.
+This is new work, though less than the per-key alternative, and the
+endpoints are admin-only, which llmao's master key satisfies. **Not built
+as of 2026-12-09:** llmao creates no memberships, so today every key is
+bounded by its team's `models` and nothing finer. The pretend service team
+has no real member, and the keys in it work all the same.
 
-**Automation keys cannot be person-scoped.** They are minted with no
-`user_id` by design (only the minter ever saw the secret), and
-`_check_team_member_model_access` returns early without one. A service key
-is therefore bounded by the team's `models` and nothing finer. So a group
-granted to one person is nonetheless reachable by that project's service
-keys, because the ceiling had to allow it. Where that matters -- a group
-that costs money, or a model whose existence is confidential -- the grant
-belongs to a group-specific team rather than to a membership inside the
-project's own team.
+**Service keys carry their creator, and must stay out of per-member
+scope.** A service key is a key whose tier is `service`, and like every
+other key its `user_id` is the person who created it and saw the secret
+(docs/ARCHITECTURE.md, "A key"). An earlier version of this design defined
+a service key as one with no `user_id`, and relied on
+`_check_team_member_model_access` returning early without one to keep
+service keys at the team's ceiling. That definition is withdrawn: it hid
+every service key made through an approval. The consequence it bought has
+to be kept another way once memberships exist, because a credential the
+project owns must not shrink to its creator's grants or stop when the
+creator leaves: either no membership row is ever created for a pair whose
+only key is a service key, or per-member grants of a paid or hidden group
+go to a group-specific team (question 4 below) and the project's own team
+never carries them. Decided when memberships are built, not before. The
+rest stands: a group granted to one person inside the project's team is
+reachable by that project's service keys, because the ceiling had to allow
+it, so where that matters -- a group that costs money, or a model whose
+existence is confidential -- the grant belongs to a group-specific team.
 
 ## Self-hosted or paid: which deployment someone gets
 

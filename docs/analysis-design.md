@@ -149,9 +149,13 @@ merge two clusters and nothing worse.
 - **The project**, the key's team alias, or `llmao:none`. The prefix
   marks a label llmao made up, as `llmao:master-key` does for the
   person below; no ASF id has a colon, and one word splits cleanly.
-- **The person:** the key's user, else its purpose (the name typed when
-  the key was made, so a service key reads as "tooling-gofannon"), else
-  the start of its hash. Not the key itself, because a person evaluating models holds one
+- **The person:** for a service key its purpose (the name typed when the
+  key was made, so one reads as "tooling-gofannon": the key carries its
+  creator as its user, but the work is the script's, not theirs); for any
+  other key its user, else its purpose, else the start of its hash. A key's
+  kind is its tier (docs/ARCHITECTURE.md, "A key"); until 2026-12 a
+  service key was recognised by having no user, which the labelling still
+  does for the legacy rows that carry no tier. Not the key itself, because a person evaluating models holds one
   key per model and the work is the same: with the key in the hash, the
   Spark review bot's fifteen prompts appeared twice each, once per model.
 - **The tool family:** the user agent's product name, the same cut the
