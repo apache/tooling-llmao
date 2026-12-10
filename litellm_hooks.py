@@ -84,9 +84,11 @@ documents the budget floor for them.
 from __future__ import annotations
 
 import datetime as dt
+import gzip
 import json
 import logging
 import os
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -384,11 +386,30 @@ def _opener(path: str, flags: int) -> int:
     return os.open(path, flags, 0o600)
 
 
+def _gzip_private(path: str) -> None:
+    """gzip one rotated day file and leave the archive readable by its owner alone.
+
+    loguru calls this with the renamed file. Its built-in ``gz`` compression
+    creates ``prompts-<day>.jsonl.gz`` with the process umask, so a loose
+    umask leaves the prompts at 0644. The archive is written here and then
+    set to 0600. The uncompressed file is removed, as loguru's own gzip does.
+    """
+    archive = f"{path}.gz"
+    with open(path, "rb") as source, gzip.open(archive, "wb") as compressed:
+        shutil.copyfileobj(source, compressed)
+    os.chmod(archive, 0o600)
+    os.remove(path)
+
+
 class PromptLog(CustomLogger):
     """Records every request that flows through the proxy, one JSON line each, to the day's file."""
 
     def __init__(self, directory: Path, retention_days: int):
         super().__init__()
+        # The records hold prompts. The live day file is opened 0600 by
+        # _opener. Rotation goes through _gzip_private, which sets the
+        # archive to 0600 after writing it, instead of changing the process
+        # umask for everything created afterwards.
         self.dir = directory
         self.retention_days = retention_days
         # loguru's default handler prints to stderr; a record there would
@@ -404,7 +425,7 @@ class PromptLog(CustomLogger):
             filter=lambda r: bool(r["extra"].get("prompt_log")),
             rotation=dt.time(0, 0, tzinfo=dt.UTC),
             retention=f"{retention_days} days",
-            compression="gz",
+            compression=_gzip_private,
             enqueue=True,
             encoding="utf-8",
             opener=_opener,
