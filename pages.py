@@ -391,9 +391,11 @@ def _key_rows(keys: list[KeyInfo], *, after_path: str = "/keys", used_by_token: 
                 # is left empty and the template says what it is instead.
                 project="" if k.project in PRETEND_PROJECTS else k.project,
                 no_project=PRETEND_PROJECTS.get(k.project, ""),
-                kind_label="Automation" if k.is_automation else "Personal",
-                is_automation=ezt.boolean(k.is_automation),
-                created_by=k.created_by or "—",
+                kind_label="Service" if k.is_service else "Personal",
+                is_service=ezt.boolean(k.is_service),
+                # Who created it and saw the secret; the Service keys page
+                # shows it as who to ask.
+                created_by=k.user or "—",
                 spend=f"${k.spend:.6f}",
                 max_budget=budget_s,
                 used_h=(fmt.tokens(used_by_token[k.token_id]) if k.token_id in used_by_token else "—"),
@@ -1479,8 +1481,8 @@ async def _flash_key_created(created, *, kind_label: str, keys_back: str, keys_c
         purpose=created.info.purpose or "—",
         project=created.info.project,
         kind_label=kind_label,
-        is_automation=ezt.boolean(created.info.is_automation),
-        created_by=created.info.created_by or "",
+        is_service=ezt.boolean(created.info.is_service),
+        created_by=created.info.user or "",
         keys_back=keys_back,
         keys_create_another=keys_create_another,
     )
@@ -1785,13 +1787,17 @@ async def _recent_work(stored, *, only: str | None = None) -> list:
             work.append(
                 _work(r.consumed_at, r.requester, "used", f"{r.requester} used their approval and created {what}.")
             )
+    # A service key made by exercising an approval is already in the list
+    # above, as the approval's use; only one made directly by a PMC member
+    # is news here. The two are told apart by who made it and what for.
+    by_approval = {
+        (r.requester, (r.granted or r.wanted).get("purpose") or "") for r in stored if r.kind == "key" and r.consumed_at
+    }
     try:
         for k in await APP.backend.keys.find(size=200):
-            if k.is_automation and k.created_by and k.created_at:
+            if k.is_service and k.user and k.created_at and (k.user, k.purpose) not in by_approval:
                 named = f' "{k.purpose}"' if k.purpose else ""
-                work.append(
-                    _work(k.created_at, k.created_by, "service_key", f"Created {k.project}'s service key{named}.")
-                )
+                work.append(_work(k.created_at, k.user, "service_key", f"Created {k.project}'s service key{named}."))
     except BackendUnavailableError:
         pass
     for tier in TIERS:
@@ -2373,7 +2379,7 @@ async def keys_other_list(result):
     """Service keys — every key with no human at the keyboard.
 
     Reached from Admin rather than the committer nav: a committer seeing
-    other people's automation keys learned nothing and could act on none of
+    other people's service keys learned nothing and could act on none of
     it. The URL is unchanged so existing links keep working.
     """
     if not result.can_create_automation:
@@ -2381,14 +2387,19 @@ async def keys_other_list(result):
     result.admin_nav = "keys"  # the pills show only to a site admin; a PMC member sees the list alone
     ident = await current_identity(APP.cfg)
     seam = APP.seam
-    admin_projects = ident.all_projects() if ident.is_site_admin else list(ident.committees)
+    # A site admin sees every service key there is, from one listing: the
+    # projects they happen to belong to have no say. A PMC member sees
+    # their projects'. A key is listed once however many projects share it.
     by_id: dict[str, KeyInfo] = {}
-    for p in admin_projects:
-        try:
-            for k in await seam.list_automation_keys(ident, p):
-                by_id.setdefault(k.token_id, k)
-        except (AuthzError, BackendUnavailableError):
-            continue
+    try:
+        if ident.is_site_admin:
+            keys = await seam.list_service_keys(ident)
+        else:
+            keys = [k for p in ident.committees for k in await seam.list_service_keys(ident, p)]
+        for k in keys:
+            by_id.setdefault(k.token_id, k)
+    except BackendUnavailableError as e:
+        await flash_danger(str(e))
     result["keys"] = _key_rows(list(by_id.values()), after_path="/keys/other")
     return result
 
@@ -2461,10 +2472,10 @@ async def do_create_approved_key():
 @APP.get("/keys/other/new")
 @asfquart.auth.require
 @APP.use_template(TEMPLATES / "key_create_other.ezt")
-@page(title="Create automation key")
+@page(title="Create service key")
 async def keys_other_new_form(result):
     if not result.can_create_automation:
-        raise AuthzError("Only PMC members and site admins may create automation keys.")
+        raise AuthzError("Only PMC members and site admins may create service keys.")
     return result
 
 
@@ -2476,17 +2487,17 @@ async def do_create_other_key():
     purpose = (form.get("purpose") or "").strip()
     ident = await current_identity(APP.cfg)
     if not (ident.is_site_admin or ident.committees):
-        await flash_danger("Only PMC members and site admins may create automation keys.")
+        await flash_danger("Only PMC members and site admins may create service keys.")
         return _see_other("/keys/other/new")
     try:
         seam = APP.seam
-        created = await seam.create_automation_key(ident, project, purpose)
+        created = await seam.create_service_key(ident, project, purpose)
     except (AuthzError, BackendUnavailableError) as e:
         await flash_danger(str(e))
         return _see_other("/keys/other/new")
     await _flash_key_created(
         created,
-        kind_label="Automation",
+        kind_label="Service",
         keys_back="/keys/other",
         keys_create_another="/keys/other/new",
     )
@@ -2556,7 +2567,7 @@ async def do_revoke_key():
             # Someone tidying their own keys is not admin work.
             await flash_success("Key revoked.")
         else:
-            whose = f"{key.project}'s service key" if key.is_automation else f"{key.user}'s key"
+            whose = f"{key.project}'s service key" if key.is_service else f"{key.user}'s key"
             named = f" '{key.purpose}'" if key.purpose else ""
             await _done(ident, "revoke_key", key.project or key.user or "", f"Revoked {whose}{named}.")
     except (AuthzError, BackendUnavailableError) as e:

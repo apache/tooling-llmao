@@ -2,8 +2,8 @@
 
 <h4 class="alert-heading d-flex align-items-center gap-2 mb-1">
   <i class="bi bi-key-fill" style="font-size:18px"></i>
-  [if-any is_automation]
-    Automation
+  [if-any is_service]
+    Service
   [else]
     Personal
   [end]
@@ -21,9 +21,9 @@
 </div>
 <div class="small mb-3 js-copy-status" role="status" aria-live="polite" style="min-height: 18px; color: #146c43;"></div>
 
-[if-any is_automation]
+[if-any is_service]
 <div class="small mb-2">
-  You are recorded as <strong>created_by: [created_by]</strong>. Teammates cannot recover this
+  You are recorded as its creator, <strong>[created_by]</strong>. Teammates cannot recover this
   secret from llmao — they will contact you for it.
 </div>
 [end]

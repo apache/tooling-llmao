@@ -18,7 +18,8 @@
 """The seam — ASF identity joined to LiteLLM teams and PATs.
 
 Project names are LDAP/session names. PATs are project + user + purpose
-(design §5.1); automation keys omit user (team-scoped exception).
+(design §5.1); the user is whoever created the key, on a service key too,
+and a key's kind is its tier (docs/ARCHITECTURE.md, "A key").
 
 The seam speaks **project** only; mapping to LiteLLM team_id is the backend's job.
 """
@@ -139,19 +140,19 @@ class PersonSpendRow:
 
 
 @dataclass
-class AutomationKeyRow:
-    """Secret-free automation key summary for project overview."""
+class ServiceKeyRow:
+    """Secret-free service key summary for project overview."""
 
     token_id: str
     purpose: str
     spend: float
-    created_by: str | None
+    user: str | None  # who created it and saw the secret
     blocked: bool
 
 
 @dataclass
 class ProjectOverview:
-    """Read-only project budget + people/automation usage (key spend aggregates)."""
+    """Read-only project budget + people/service-key usage (key spend aggregates)."""
 
     project: str
     is_steward: bool
@@ -162,10 +163,10 @@ class ProjectOverview:
     budget_duration: str
     grantor: str
     people_spend: float
-    automation_spend: float
+    service_spend: float
     by_person: list[PersonSpendRow] = field(default_factory=list)
-    automation_keys: list[AutomationKeyRow] = field(default_factory=list)
-    automation_key_count: int = 0
+    service_keys: list[ServiceKeyRow] = field(default_factory=list)
+    service_key_count: int = 0
 
 
 def _pct_used(spend: float, max_budget: float) -> float | None:
@@ -180,20 +181,26 @@ def _remaining(spend: float, max_budget: float) -> float:
 
 def _aggregate_keys(
     keys: list[KeyInfo],
-) -> tuple[float, float, list[PersonSpendRow], list[AutomationKeyRow]]:
+) -> tuple[float, float, list[PersonSpendRow], list[ServiceKeyRow]]:
+    """People's spend, service keys' spend, and the rows of each.
+
+    A service key is its own row, not folded into its creator: the member
+    figures must sum to the project total, and a pipeline is often the
+    largest single consumer, which hiding it in a person's row would obscure.
+    """
     people = 0.0
     automation = 0.0
     by_uid: dict[str, list] = {}
-    auto_rows: list[AutomationKeyRow] = []
+    auto_rows: list[ServiceKeyRow] = []
     for k in keys:
-        if k.is_automation:
+        if k.is_service:
             automation += k.spend
             auto_rows.append(
-                AutomationKeyRow(
+                ServiceKeyRow(
                     token_id=k.token_id,
                     purpose=k.purpose or "",
                     spend=k.spend,
-                    created_by=k.created_by,
+                    user=k.user,
                     blocked=k.blocked,
                 )
             )
@@ -252,7 +259,7 @@ class Seam:
 
     @require_member
     async def project_overview(self, identity: Identity, project: str) -> ProjectOverview:
-        """Read-only project budget + key-based people/automation breakdown."""
+        """Read-only project budget + key-based people/service-key breakdown."""
         project = (project or "").strip()
         info = await self._backend.teams.ensure(project)
         keys = await self._backend.keys.find(project=project, size=100)
@@ -267,10 +274,10 @@ class Seam:
             budget_duration=info.budget_duration,
             grantor=info.grantor,
             people_spend=people,
-            automation_spend=automation,
+            service_spend=automation,
             by_person=by_person,
-            automation_keys=auto_keys,
-            automation_key_count=len(auto_keys),
+            service_keys=auto_keys,
+            service_key_count=len(auto_keys),
         )
 
     @require_member
@@ -518,14 +525,14 @@ class Seam:
         """
         rows = await self._backend.metering.rows(project)
         keys = await self._backend.keys.find(project=project, size=200)
-        # token_id -> (display name, is_service). A key with no user is
-        # automation; one with a user belongs to that person.
+        # token_id -> (display name, is_service). A service key is named by
+        # its purpose, since the work is the script's, not its creator's;
+        # any other key belongs to its user.
         owner: dict[str, tuple[str, bool]] = {}
         key_count: dict[str, int] = {}
         for k in keys:
-            is_service = not k.user or k.is_automation
-            name = (k.purpose or k.token_id[:8]) if is_service else k.user
-            owner[k.token_id] = (name, is_service)
+            name = (k.purpose or k.token_id[:8]) if k.is_service else (k.user or k.token_id[:8])
+            owner[k.token_id] = (name, k.is_service)
             key_count[name] = key_count.get(name, 0) + 1
 
         acc: dict[str, Box] = {}
@@ -727,11 +734,21 @@ class Seam:
             )
         return out
 
-    @require_admin
-    async def list_automation_keys(self, identity: Identity, project: str) -> list[KeyInfo]:
-        """Automation keys for a project (admin / PMC only)."""
-        keys = await self._backend.keys.find(project=project, size=100)
-        return [k for k in keys if k.is_automation]
+    async def list_service_keys(self, identity: Identity, project: str | None = None) -> list[KeyInfo]:
+        """The service keys of one project, to its PMC; of the whole fleet, to a site admin.
+
+        With no project, every service key there is, projectless ones
+        included: an admin's own memberships have no say in what they see.
+        """
+        if project is None:
+            if not identity.is_site_admin:
+                raise AuthzError("Only a site admin sees every project's service keys.")
+            keys = await self._backend.keys.find(size=200)
+        else:
+            if not identity.admin_of(project):
+                raise AuthzError(f"{identity.uid} is not a PMC admin of {project}")
+            keys = await self._backend.keys.find(project=project, size=200)
+        return [k for k in keys if k.is_service]
 
     @require_member
     async def create_personal_key(
@@ -750,19 +767,23 @@ class Seam:
         )
 
     @require_admin
-    async def create_automation_key(
+    async def create_service_key(
         self,
         identity: Identity,
         project: str,
         purpose: str,
     ) -> CreatedKey:
-        """Admin-only team-scoped key (no user) for scripts after formal request."""
+        """A PMC member's key for a project's scripts, made directly rather than by approval.
+
+        The creator is the key's user, as on every key: who saw the secret
+        and who to ask about it. The project's PMC owns the key all the same
+        (revoke_key).
+        """
         purpose = (purpose or "").strip()
         return await self._backend.keys.create(
             project=project,
             purpose=purpose,
-            user=None,
-            metadata={"created_by": identity.uid},
+            user=identity.uid,
             # No person at the keyboard: this is what the service tier is for.
             tier=TIER_SERVICE,
         )
@@ -772,8 +793,7 @@ class Seam:
         token_id = (token_id or "").strip()
         if not token_id:
             raise AuthzError("key id required")
-        # Confirm ownership: personal key belongs to uid, or automation key on
-        # a project they admin.
+        # Find the key first; whether the caller may revoke it comes after.
         keys = await self._backend.keys.find(size=100)
         match = next((k for k in keys if k.token_id == token_id), None)
         if match is None:
@@ -781,24 +801,22 @@ class Seam:
             match = next((k for k in mine if k.token_id == token_id), None)
         if match is None:
             raise AuthzError("key not found or not revocable")
+        # Three who may: the key's own user; a site admin, for any key at
+        # all; any PMC member of the key's project, not only whoever created
+        # it. A credential the project owns and cannot stop -- because the
+        # creator is away at 2am -- is the failure mode worth avoiding.
         if match.user == identity.uid:
             await self._backend.keys.delete(token_id)
             _log_revocation(identity, match, "own key")
             return match
-        if match.is_automation:
-            project = match.project
-            if identity.is_site_admin:
-                await self._backend.keys.delete(token_id)
-                _log_revocation(identity, match, "site admin")
-                return match
-            # Any PMC member, not only whoever created it. A service key
-            # belongs to the project, and a credential the project owns and
-            # cannot stop -- because the creator is away at 2am -- is the
-            # failure mode worth avoiding.
-            if project and identity.admin_of(project):
-                await self._backend.keys.delete(token_id)
-                _log_revocation(identity, match, f"PMC member of {project}")
-                return match
+        if identity.is_site_admin:
+            await self._backend.keys.delete(token_id)
+            _log_revocation(identity, match, "site admin")
+            return match
+        if match.project and identity.admin_of(match.project):
+            await self._backend.keys.delete(token_id)
+            _log_revocation(identity, match, f"PMC member of {match.project}")
+            return match
         # Same words as the not-found case above. Two different messages told
         # the caller which of the two it was, and "it exists but is not yours"
         # is a fact about someone else's key. "Not revocable" is true of both

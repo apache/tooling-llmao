@@ -201,20 +201,26 @@ class KeyInfo:
 
     token_id: str
     project: str  # metadata.project (LDAP name)
-    user: str | None  # LiteLLM user_id; None = automation
+    # LiteLLM user_id: the person who created the key and saw the secret,
+    # whatever its kind. Service keys once carried none; those rows were
+    # backfilled when this rule came in (2026-12), so None is a row nothing
+    # has written yet, not a kind of key.
+    user: str | None
     purpose: str  # metadata.purpose (optional label; may be "")
     team_id: str  # LiteLLM opaque team id (API only)
     spend: float
     max_budget: float | None
     created_at: str | None
     last_used: str | None
-    # metadata.created_by — who minted and saw the secret (required if automation)
-    created_by: str | None = None
     blocked: bool = False
+    # metadata.tier: what kind of key this is (TIERS). Keys from before the
+    # field were backfilled with it, so None is likewise a bare row.
+    tier: str | None = None
 
     @property
-    def is_automation(self) -> bool:
-        return self.user is None
+    def is_service(self) -> bool:
+        """A key with no human at the keyboard: one on the service tier."""
+        return self.tier == TIER_SERVICE
 
 
 @dataclass
@@ -240,14 +246,10 @@ def _normalize_key_obj(raw: Any) -> KeyInfo:
     project = str(project)
 
     user_raw = raw.get("user_id")
-    user = str(user_raw) if user_raw else None
+    user = user_raw and str(user_raw)
     purpose = str(meta.get("purpose") or "")
-
-    created_by_raw = meta.get("created_by")
-    created_by = str(created_by_raw) if created_by_raw else None
-    # Automation keys have no user_id; only the minter saw the secret.
-    if user is None and not created_by:
-        raise ValueError("automation key missing metadata.created_by (uid who minted the secret)")
+    tier_raw = meta.get("tier")
+    tier = tier_raw and str(tier_raw)
 
     last = raw.get("last_used") or raw.get("last_active") or raw.get("updated_at") or raw.get("last_refreshed_at")
     if last is not None and not isinstance(last, str):
@@ -268,8 +270,8 @@ def _normalize_key_obj(raw: Any) -> KeyInfo:
         max_budget=(float(raw["max_budget"]) if raw.get("max_budget") is not None else None),
         created_at=created,
         last_used=last,
-        created_by=created_by,
         blocked=bool(raw.get("blocked")),
+        tier=tier,
     )
 
 

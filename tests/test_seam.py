@@ -126,8 +126,8 @@ def test_personal_key_create_list_revoke_mock():
         assert created.info.purpose == "laptop-cli"
         assert created.info.project == "airflow"
         assert created.info.user == "jdoe"
-        assert not created.info.is_automation
-        assert created.info.created_by is None
+        assert created.info.tier == "project"
+        assert not created.info.is_service
         keys = await seam.list_my_keys(ident)
         assert len(keys) == 1
         await seam.revoke_key(ident, keys[0].token_id)
@@ -136,19 +136,71 @@ def test_personal_key_create_list_revoke_mock():
     asyncio.run(run())
 
 
-def test_automation_key_records_created_by():
+def test_a_service_key_carries_its_creator_as_its_user():
+    """Who saw the secret is the key's user, on a service key as on any other; its tier makes it service."""
+
     async def run():
         seam, _, _ = _seam()
         admin = Identity(uid="chair", projects=[], committees=["airflow"])
-        created = await seam.create_automation_key(admin, "airflow", "INFRA-123-ci")
-        assert created.info.is_automation
-        assert created.info.user is None
-        assert created.info.created_by == "chair"
+        created = await seam.create_service_key(admin, "airflow", "INFRA-123-ci")
+        assert created.info.is_service
+        assert created.info.tier == "service"
+        assert created.info.user == "chair"
         assert created.info.project == "airflow"
         assert created.info.purpose == "INFRA-123-ci"
-        listed = await seam.list_automation_keys(admin, "airflow")
-        assert len(listed) == 1
-        assert listed[0].created_by == "chair"
+        listed = await seam.list_service_keys(admin, "airflow")
+        assert [k.user for k in listed] == ["chair"]
+        # And it is among the keys the creator made.
+        assert [k.purpose for k in await seam.list_my_keys(admin)] == ["INFRA-123-ci"]
+
+    asyncio.run(run())
+
+
+def test_service_keys_of_the_whole_fleet_are_a_site_admins_view():
+    """One listing, no project loop: the admin's own memberships have no say in what they see."""
+
+    async def run():
+        seam, _, _ = _seam()
+        root = Identity(uid="root", projects=[], committees=[], is_site_admin=True)
+        chair = Identity(uid="chair", projects=[], committees=["airflow"])
+        other = Identity(uid="other", projects=[], committees=["maven"])
+        await seam.create_service_key(chair, "airflow", "ci")
+        await seam.create_service_key(other, "maven", "release-bot")
+        await seam.create_personal_key(chair, "airflow", "laptop")
+        # Only service keys, from every project, though root is in none.
+        assert sorted(k.purpose for k in await seam.list_service_keys(root)) == ["ci", "release-bot"]
+        # A PMC member sees their project's, and nothing fleet-wide.
+        assert [k.purpose for k in await seam.list_service_keys(chair, "airflow")] == ["ci"]
+        with pytest.raises(AuthzError):
+            await seam.list_service_keys(chair)
+        with pytest.raises(AuthzError):
+            await seam.list_service_keys(chair, "maven")
+
+    asyncio.run(run())
+
+
+def test_who_may_revoke_a_key():
+    """Its user; a site admin, any key; a PMC member, any key of their project."""
+
+    async def run():
+        seam, _, _ = _seam()
+        root = Identity(uid="root", projects=[], committees=[], is_site_admin=True)
+        chair = Identity(uid="chair", projects=[], committees=["airflow"])
+        vice = Identity(uid="vice", projects=[], committees=["airflow"])
+        alice = Identity(uid="alice", projects=["airflow"], committees=[])
+        stranger = Identity(uid="stranger", projects=["maven"], committees=["maven"])
+        service = await seam.create_service_key(chair, "airflow", "ci")
+        personal = await seam.create_personal_key(alice, "airflow", "laptop")
+        # A PMC member who did not create the service key may revoke it: the
+        # project owns it. The same member may revoke a person's key there.
+        with pytest.raises(AuthzError, match="not revocable"):
+            await seam.revoke_key(stranger, service.info.token_id)
+        assert (await seam.revoke_key(vice, service.info.token_id)).token_id == service.info.token_id
+        assert (await seam.revoke_key(vice, personal.info.token_id)).token_id == personal.info.token_id
+        # A site admin revokes a key in a project they are not in.
+        other = await seam.create_personal_key(alice, "airflow", "desk")
+        assert (await seam.revoke_key(root, other.info.token_id)).token_id == other.info.token_id
+        assert await seam.list_my_keys(alice) == []
 
     asyncio.run(run())
 
@@ -276,9 +328,9 @@ def test_overview_ensures_team():
         assert ov.budget_duration == "30d"
         assert ov.grantor == GRANTOR_FREE_TIER
         assert ov.people_spend == 0.0
-        assert ov.automation_spend == 0.0
+        assert ov.service_spend == 0.0
         assert ov.by_person == []
-        assert ov.automation_key_count == 0
+        assert ov.service_key_count == 0
         assert await backend.team_info("airflow") is not None
 
     asyncio.run(run())
@@ -294,7 +346,7 @@ def test_overview_people_automation_and_by_person():
         k_alice = await seam.create_personal_key(alice, "airflow", "cli")
         k_bob1 = await seam.create_personal_key(bob, "airflow", "a")
         k_bob2 = await seam.create_personal_key(bob, "airflow", "b")
-        k_auto = await seam.create_automation_key(admin, "airflow", "ci")
+        k_auto = await seam.create_service_key(admin, "airflow", "ci")
 
         backend.set_key_spend(k_alice.info.token_id, 10.0)
         backend.set_key_spend(k_bob1.info.token_id, 3.0)
@@ -307,15 +359,16 @@ def test_overview_people_automation_and_by_person():
         assert ov.is_steward is False
         assert ov.spend == 50.0
         assert ov.people_spend == 17.0
-        assert ov.automation_spend == 2.5
+        assert ov.service_spend == 2.5
+        # The chair's service key is its own row, not a person row of theirs.
         assert [p.uid for p in ov.by_person] == ["alice", "bob"]
         assert ov.by_person[0].spend == 10.0
         assert ov.by_person[0].key_count == 1
         assert ov.by_person[1].spend == 7.0
         assert ov.by_person[1].key_count == 2
-        assert ov.automation_key_count == 1
-        assert ov.automation_keys[0].created_by == "chair"
-        assert ov.automation_keys[0].spend == 2.5
+        assert ov.service_key_count == 1
+        assert ov.service_keys[0].user == "chair"
+        assert ov.service_keys[0].spend == 2.5
         assert ov.grantor == GRANTOR_FREE_TIER
 
     asyncio.run(run())
@@ -357,12 +410,12 @@ def test_a_persons_project_key_is_on_the_project_tier():
     asyncio.run(run())
 
 
-def test_an_automation_key_is_on_the_service_tier():
+def test_a_service_key_is_on_the_service_tier():
     """No person at the keyboard is what the service tier is for."""
 
     async def run():
         seam, _, backend = _seam()
-        await seam.create_automation_key(Identity(uid="chair", projects=[], committees=["airflow"]), "airflow", "ci")
+        await seam.create_service_key(Identity(uid="chair", projects=[], committees=["airflow"]), "airflow", "ci")
         assert _minted_tier(backend) == "service"
 
     asyncio.run(run())
@@ -440,6 +493,14 @@ def test_a_projectless_free_tier_key_goes_in_the_free_tier_project():
 
 def test_a_projectless_service_key_goes_in_the_service_project():
     assert _approved_key("service").project == PROJECT_SERVICE
+
+
+def test_a_service_key_made_by_approval_is_a_service_key_with_its_requester_as_user():
+    """The bug of 2026-12: such a key was 'personal' by the no-user rule and no admin page listed it."""
+    info = _approved_key("service")
+    assert info.is_service
+    assert info.user == "jdoe"
+    assert not _approved_key("free_tier").is_service
 
 
 def test_a_pretend_project_cannot_be_an_ldap_one():

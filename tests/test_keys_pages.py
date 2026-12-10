@@ -99,18 +99,18 @@ def _personal_key(**over):
     return KeyInfo(**fields)
 
 
-def _automation_key(**over):
+def _service_key(**over):
     fields = dict(
         token_id="tok-service",  # noqa: S106 -- an id, not a secret
         project="tooling",
-        user=None,
+        user="akm",
         purpose="gofannon",
         team_id="team-1",
         spend=0.25,
         max_budget=None,
         created_at="2026-11-02T00:00:00Z",
         last_used=None,
-        created_by="akm",
+        tier="service",
     )
     fields.update(over)
     return KeyInfo(**fields)
@@ -148,16 +148,21 @@ def test_my_keys_table_renders_when_there_are_none():
     assert "No personal keys yet" in html
 
 
-def test_service_keys_table_renders_an_automation_key():
+def test_service_keys_table_renders_a_service_key():
     pages = _pages()
-    rows = pages._key_rows([_automation_key()], after_path="/keys/other")
+    projectless = _service_key(token_id="tok-free", project="llmao:project:service", user="vishy", purpose="triage")  # noqa: S106
+    rows = pages._key_rows([_service_key(), projectless], after_path="/keys/other")
     data = _chrome(title="Service keys", can_create_automation=ezt.boolean(True))
     data["keys"] = rows
     html = _render("keys_other.ezt", data)
     assert "gofannon" in html
     assert "tok-service" in html
-    # created_by is the only record of who saw the secret, so it must show.
+    # The creator is who saw the secret and who to ask, so it must show.
     assert "akm" in html
+    # A key with no project says so, rather than naming the pretend project.
+    assert "llmao:project:service" not in html
+    assert "service, no project" in html
+    assert "vishy" in html
 
 
 def test_service_keys_table_renders_when_there_are_none():
@@ -165,4 +170,4 @@ def test_service_keys_table_renders_when_there_are_none():
     data = _chrome(title="Service keys", can_create_automation=ezt.boolean(False))
     data["keys"] = pages._key_rows([])
     html = _render("keys_other.ezt", data)
-    assert "No automation keys" in html
+    assert "No service keys" in html

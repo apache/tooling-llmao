@@ -2,11 +2,11 @@
 <div class="container py-4" style="max-width: 36rem;">
   <div class="mt-2">[include "flashes.ezt"]</div>
 
-  <h1 class="h3 mb-3">Create automation key</h1>
+  <h1 class="h3 mb-3">Create service key</h1>
   <p class="text-muted small">
-    Team-scoped key with no personal user binding. Uncommon — typically for
-    scripts after a formal request. The secret is shown <strong>once</strong>;
-    you will be recorded as <code>created_by</code>.
+    A key for a project's scripts, with no human at the keyboard. Uncommon —
+    typically after a formal request. The secret is shown <strong>once</strong>;
+    you are recorded as its creator, and any PMC member may revoke it.
   </p>
 
   [if-any can_create_automation]

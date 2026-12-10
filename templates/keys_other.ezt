@@ -7,16 +7,16 @@
     <h1 class="h3 mb-0">Service keys</h1>
     [if-any can_create_automation]
     <a class="btn btn-outline-primary btn-sm" href="/keys/other/new">
-      <i class="bi bi-plus-lg"></i> Create automation key
+      <i class="bi bi-plus-lg"></i> Create service key
     </a>
     [end]
   </div>
 
   <p class="text-muted small">
-    Team-scoped <strong>automation</strong> keys (no personal user). These are
-    uncommon — typically issued by RAI or a project admin for scripts after a
-    formal request. The secret is shown only once at creation;
-    <strong>Created by</strong> is who saw it and who teammates should ask.
+    Keys with no human at the keyboard: for a project's scripts, or for
+    automation outside any project after an approved request. The secret is
+    shown only once at creation; <strong>Created by</strong> is who saw it
+    and who to ask. Any PMC member of the project may revoke one.
   </p>
 
   [if-any keys]
@@ -38,7 +38,7 @@
         [for keys]
         <tr>
           <td class="font-monospace small">[keys.purpose]</td>
-          <td>[keys.project]</td>
+          <td>[if-any keys.project][keys.project][else]<span class="text-muted">[keys.no_project]</span>[end]</td>
           <td class="small font-monospace">[keys.created_by]</td>
           <td class="small text-muted">[if-any keys.last_used_at]<span class="llmao-hover" title="[keys.last_used_at]">[keys.last_used_ago]</span>[else]&mdash;[end]</td>
           <td class="small font-monospace">[keys.spend]</td>
@@ -58,7 +58,7 @@
     </table>
   </div>
   [else]
-  <p class="text-muted">No automation keys for your admin projects yet.
+  <p class="text-muted">No service keys yet.
     [if-any can_create_automation]
     <a href="/keys/other/new">Create one</a>.
     [end]
@@ -71,7 +71,7 @@
     <div class="modal-content">
       <form method="post" action="/do-revoke-key" id="revokeForm">
         <div class="modal-header">
-          <h2 class="modal-title fs-5" id="revokeModalLabel">Revoke automation key?</h2>
+          <h2 class="modal-title fs-5" id="revokeModalLabel">Revoke service key?</h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">

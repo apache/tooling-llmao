@@ -141,9 +141,10 @@ log files and the fleet.
    makes "the keys I created" one question. (Before 2026-12 a service
    key was defined as a key with no user, which hid every service key
    made through an approval from the Service keys page and left nobody
-   but its creator able to revoke it. Keys from before 2026-10 carry no
-   tier; until their rows are backfilled, no tier reads as project when
-   the key has a user and service when it has none.) My keys lists the
+   but its creator able to revoke it. The rows that predated the rule,
+   keys from before 2026-10 with no tier and two admin-made service keys
+   with no user, were backfilled in Postgres when the rule shipped, so
+   the code carries no reading for them.) My keys lists the
    keys whose user is the person, service ones labelled as such. Service
    keys lists every service key in the fleet to a site admin, from one
    listing that no membership of theirs narrows, and a project's own to

@@ -148,20 +148,34 @@ def test_recent_work_merges_every_record_newest_first(monkeypatch):
     service = KeyInfo(
         token_id="key-1",  # noqa: S106 -- an id, not a secret
         project="tooling",
-        user=None,
+        user="admin2",
         purpose="nightly",
         team_id="x",
         spend=0.0,
         max_budget=None,
         created_at=_stamp(3),
         last_used=None,
-        created_by="admin2",
+        tier="service",
+    )
+    # The key johndoe made by using the approval: reported once, as the
+    # approval's use above, not again as a creation.
+    by_approval = KeyInfo(
+        token_id="key-2",  # noqa: S106 -- an id, not a secret
+        project="llmao:project:service",
+        user="johndoe",
+        purpose="hadoop CI",
+        team_id="y",
+        spend=0.0,
+        max_budget=None,
+        created_at=_stamp(1),
+        last_used=None,
+        tier="service",
     )
     action = Box(
         at=_stamp(2), by="admin2", what="restrict_project", sentence="Restricted free-tier to our own rentals."
     )
     tier = {"free_tier": Box(by="admin1", at=_stamp(4))}
-    work = _recent(monkeypatch, [approved], keys=[service], tiers=tier, actions=[action])
+    work = _recent(monkeypatch, [approved], keys=[service, by_approval], tiers=tier, actions=[action])
     assert [w.sentence for w in work] == [
         'johndoe used their approval and created one service key, "hadoop CI".',
         "Restricted free-tier to our own rentals.",
