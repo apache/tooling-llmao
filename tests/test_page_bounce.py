@@ -24,13 +24,16 @@ catches (a redirect), and the handler raises something nothing catches (the
 """
 
 import asyncio
+import logging
 import pathlib
+import types
 
 import asfquart
 import asfquart.auth
 import asfquart.session
 
 from llmao import auth
+from llmao.proxy.errors import BackendRequestError, BackendUnavailableError
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -111,6 +114,51 @@ def test_an_admin_operating_as_a_normal_user_is_refused_like_anyone(monkeypatch)
     response, flashes = asyncio.run(_get("/admin/capacity", session={auth.AS_USER: "someone"}))
     assert response.status_code == 302
     assert flashes == [REFUSED]
+
+
+def _service_keys_raising(monkeypatch, error):
+    """A seam whose service-key listing fails with `error`, and whose LiteLLM is otherwise down.
+
+    The page chrome asks the seam for the work count and the notices; with
+    LiteLLM down those degrade too, which is the state being tested.
+    """
+
+    async def list_service_keys(*_a, **_kw):
+        raise error
+
+    async def down(*_a, **_kw):
+        raise BackendUnavailableError("the LiteLLM backend is unreachable")
+
+    seam = types.SimpleNamespace(list_service_keys=list_service_keys, work_count=down, notices=down)
+    monkeypatch.setattr(_app().APP, "seam", seam, raising=False)
+
+
+def test_litellm_being_unavailable_degrades_the_page(monkeypatch):
+    """A page degrades on BackendUnavailableError: it renders, and says what it could not read."""
+    _signed_in(monkeypatch, root=True)
+    _service_keys_raising(monkeypatch, BackendUnavailableError("LiteLLM admin error 503: down"))
+    response, _ = asyncio.run(_get("/keys/other"))
+    assert response.status_code == 200
+    body = asyncio.run(response.get_data(as_text=True))
+    # The flash is rendered into the page, so it is in the body, not left in the session.
+    assert "LiteLLM admin error 503: down" in body
+    assert "No service keys yet" in body
+
+
+def test_a_request_litellm_refused_is_not_caught_by_the_page(monkeypatch, caplog):
+    """BackendRequestError is a bug of ours: no page swallows it as 'unavailable'.
+
+    It reaches the 500 handler, which logs the traceback and says so, and
+    never renders a page that looks right with made-up zeros in it.
+    """
+    _signed_in(monkeypatch, root=True)
+    _service_keys_raising(monkeypatch, BackendRequestError("LiteLLM admin error 422: size"))
+    with caplog.at_level(logging.ERROR):
+        response, flashes = asyncio.run(_get("/keys/other"))
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/"
+    assert flashes == [("danger", "Something went wrong on that page. It has been logged.")]
+    assert any(r.exc_info and isinstance(r.exc_info[1], BackendRequestError) for r in caplog.records)
 
 
 def test_nobody_signed_in_is_sent_home_with_the_reason(monkeypatch):

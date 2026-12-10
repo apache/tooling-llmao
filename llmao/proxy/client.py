@@ -45,7 +45,7 @@ from llmao import access_requests as _access
 from llmao import fmt
 from llmao.deployment import ACCESS_GROUP_SELF_HOSTED
 from llmao.proxy.deployments import DeploymentManager
-from llmao.proxy.errors import BackendUnavailableError
+from llmao.proxy.errors import BackendRequestError, BackendUnavailableError
 from llmao.token_window import RollingAllowance
 
 _LOGGER = logging.getLogger(__name__)
@@ -338,10 +338,15 @@ class LiteLLMTransport:
             raise BackendUnavailableError("the LiteLLM backend is unreachable") from e
 
     def raise_http(self, resp: httpx.Response) -> None:
-        """Turn an error status into BackendUnavailableError.
+        """Turn an error status into the error it is: our bug, or LiteLLM's trouble.
 
-        Separate from request() because some callers look first: a 404 from
-        the memory store is an answer, not a failure.
+        A 4xx is LiteLLM refusing a request we built, so BackendRequestError,
+        which no page catches. Two exceptions: a 404 is an answer about a
+        thing (a key, a team, a row) that callers who care look for first,
+        and a 429 passes with waiting. Those, and every 5xx, are
+        BackendUnavailableError, which pages degrade on.
+
+        Separate from request() because some callers look first.
         """
         try:
             resp.raise_for_status()
@@ -350,9 +355,26 @@ class LiteLLMTransport:
             # flash on an admin page. Sanitised once here so neither has to
             # trust it: it is the only value on this path that an upstream
             # error could have put newlines in.
+            status = e.response.status_code
             body = fmt.log_safe(e.response.text)
-            _LOGGER.warning("LiteLLM admin error %s: %s", e.response.status_code, body)
-            raise BackendUnavailableError(f"LiteLLM admin error {e.response.status_code}: {body}") from e
+            message = f"LiteLLM admin error {status}: {body}"
+            cls = _error_for(status)
+            if cls is BackendRequestError:
+                # Our bug, so the traceback: it names the caller that built
+                # the request LiteLLM refused.
+                _LOGGER.exception(
+                    f"LiteLLM refused a request llmao built ({e.request.method} {e.request.url}): {message}"
+                )
+            else:
+                _LOGGER.warning(message)
+            raise cls(message) from e
+
+
+def _error_for(status: int) -> type[Exception]:
+    """Which error an HTTP status from LiteLLM is (raise_http); shared with the test fake."""
+    if 400 <= status < 500 and status not in (404, 429):
+        return BackendRequestError
+    return BackendUnavailableError
 
 
 class LiteLLMBackend:
@@ -392,7 +414,9 @@ class LiteLLMBackend:
             resp = await self._transport.request("GET", "health/readiness/details")
             self._transport.raise_http(resp)
             body = resp.json()
-        except BackendUnavailableError:
+        except (BackendUnavailableError, BackendRequestError):
+            # Best effort: a version is decoration. A refusal is logged where
+            # it is raised.
             return None
         version = body.get("litellm_version") if isinstance(body, dict) else None
         return str(version) if version else None
@@ -426,7 +450,8 @@ class LiteLLMBackend:
             resp = await self._transport.request("GET", "schedule/model_cost_map_reload/status")
             self._transport.raise_http(resp)
             body = resp.json()
-        except BackendUnavailableError as e:
+        except (BackendUnavailableError, BackendRequestError) as e:
+            # Startup carries on either way; a refusal is logged where raised.
             _LOGGER.warning("could not read LiteLLM's price list reload schedule: %s", e)
             return
         if not (isinstance(body, dict) and body.get("scheduled")):
@@ -1255,7 +1280,7 @@ class TeamManager:
                     json={"team_id": str(team_id), "metadata": merged},
                 )
                 self._transport.raise_http(resp)
-            except BackendUnavailableError:
+            except (BackendUnavailableError, BackendRequestError):
                 _LOGGER.warning("token cap backfill failed for %s", alias)
                 continue
             patched.append(alias)

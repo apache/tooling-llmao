@@ -27,4 +27,20 @@ class BudgetExceededError(Exception):
 
 
 class BackendUnavailableError(Exception):
-    """Raised when the litellm admin API times out or can't be reached."""
+    """Raised when the litellm admin API times out, can't be reached, or fails (5xx).
+
+    Recoverable by waiting, so a page may degrade on it: show "unavailable",
+    never a zero, and carry on.
+    """
+
+
+class BackendRequestError(Exception):
+    """Raised when LiteLLM rejects a request llmao built (4xx other than 404 and 429).
+
+    Every admin call is made by our code with the master key, so a rejected
+    request is a bug of ours, or a deployment with the wrong key: nothing a
+    page can recover from by degrading, and nothing waiting will mend. Pages
+    do not catch it; it reaches the 500 handler, which logs it and says so.
+    Before this class existed a 422 from a bad page size was caught as
+    "unavailable" and shown as a project with zero usage (2026-12-10).
+    """

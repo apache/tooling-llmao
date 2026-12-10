@@ -20,10 +20,13 @@ The seam tests run against MockBackend and never reach this code.
 """
 
 import asyncio
+import logging
 
+import httpx
+import pytest
 from box import Box
 
-from llmao.proxy.client import KeyManager
+from llmao.proxy.client import BackendRequestError, BackendUnavailableError, KeyManager, LiteLLMTransport
 from tests.fake_transport import FakeTransport
 
 
@@ -115,6 +118,37 @@ def test_find_stops_on_a_short_page_without_total_pages():
     keys, fake = _paged(150, send_total_pages=False)
     assert len(asyncio.run(keys.find(size=100))) == 150
     assert [c.params["page"] for c in fake.calls] == [1, 2]
+
+
+def _refused(status, text="refused"):
+    resp = httpx.Response(status, text=text, request=httpx.Request("GET", "http://litellm/key/list?size=200"))
+    transport = LiteLLMTransport.__new__(LiteLLMTransport)  # raise_http reads nothing of the instance
+    with pytest.raises(Exception) as caught:
+        transport.raise_http(resp)
+    return caught.value
+
+
+def test_a_refused_request_is_our_bug_and_logged_with_its_traceback(caplog):
+    """A 4xx means llmao built a request LiteLLM will not take; waiting mends nothing."""
+    with caplog.at_level(logging.WARNING, logger="llmao.proxy.client"):
+        err = _refused(422, "Input should be less than or equal to 100")
+    assert isinstance(err, BackendRequestError)
+    assert "422" in str(err) and "less than or equal" in str(err)
+    (record,) = caplog.records
+    assert record.levelno == logging.ERROR
+    assert record.exc_info is not None, "the traceback names the caller that built the request"
+    assert "GET http://litellm/key/list?size=200" in record.getMessage()
+
+
+def test_litellm_trouble_is_unavailable_and_a_warning(caplog):
+    """5xx, and the two 4xx that are answers or passing: pages degrade on these."""
+    for status in (500, 503, 404, 429):
+        with caplog.at_level(logging.WARNING, logger="llmao.proxy.client"):
+            err = _refused(status)
+        assert isinstance(err, BackendUnavailableError), status
+        assert not isinstance(err, BackendRequestError), status
+    assert {r.levelno for r in caplog.records} == {logging.WARNING}
+    assert all(r.exc_info is None for r in caplog.records)
 
 
 def test_find_never_asks_for_a_page_larger_than_litellm_allows():

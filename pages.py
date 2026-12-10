@@ -1415,25 +1415,30 @@ async def project_overview(result, project: str):
     cap = getattr(status, "token_cap", 0) or 0
     budget = status.max_budget or 0
 
+    # LiteLLM down is "unavailable", never a project with zero usage: a zero
+    # is a claim about the project, and all we know is that we could not ask.
     try:
         rows = await APP.seam.project_usage(ident, project)
+        usage_known = True
     except BackendUnavailableError:
         rows = []
+        usage_known = False
+    result.usage_unavailable = ezt.boolean(not usage_known)
 
     tokens = sum(r.tokens for r in rows)
     spend = sum(r.spend for r in rows)
 
-    result.tokens_h = fmt.tokens(tokens)
+    result.tokens_h = fmt.tokens(tokens) if usage_known else "—"
     result.cap_h = fmt.tokens(cap) if cap else None
-    result.tokens_pct = min(100, int(tokens / cap * 100)) if cap else 0
+    result.tokens_pct = min(100, int(tokens / cap * 100)) if cap and usage_known else 0
     # A capacity estimate at the fleet rate. Shown beside the token count
     # rather than instead of it: the tokens are what constrains the project,
     # the dollars are what makes it comparable with commercial work.
-    result.capacity_h = f"${tokens / 1_000_000 * CAPACITY_USD_PER_MTOK:,.2f}"
+    result.capacity_h = f"${tokens / 1_000_000 * CAPACITY_USD_PER_MTOK:,.2f}" if usage_known else "—"
 
-    result.spend_h = f"${spend:,.2f}"
+    result.spend_h = f"${spend:,.2f}" if usage_known else "—"
     result.budget_h = f"${budget:,.0f}" if budget else None
-    result.spend_pct = min(100, int(spend / budget * 100)) if budget else 0
+    result.spend_pct = min(100, int(spend / budget * 100)) if budget and usage_known else 0
 
     # An outstanding ask replaces the form: a second request while the first
     # is unanswered is noise for the admin and confusion for the PMC.

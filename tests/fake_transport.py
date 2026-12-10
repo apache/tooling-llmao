@@ -32,7 +32,7 @@ from __future__ import annotations
 
 from box import Box
 
-from llmao.proxy.client import BackendUnavailableError
+from llmao.proxy.client import BackendUnavailableError, _error_for
 
 
 class FakeTransport:
@@ -56,7 +56,7 @@ class FakeTransport:
 
     def raise_http(self, resp) -> None:
         if resp.status_code >= 400:
-            raise BackendUnavailableError(f"LiteLLM admin error {resp.status_code}: {resp.text}")
+            raise _error_for(resp.status_code)(f"LiteLLM admin error {resp.status_code}: {resp.text}")
 
     async def aclose(self) -> None:
         return None

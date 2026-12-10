@@ -152,7 +152,15 @@ log files and the fleet.
    key of their project, a person their own.
 2. The seam hands the request to `LiteLLMBackend` (`llmao/proxy/client.py`),
    which speaks LiteLLM's admin API with the master key over async
-   httpx. The project is a LiteLLM team whose alias is the project's
+   httpx. Two errors come back from it, and pages treat them oppositely.
+   `BackendUnavailableError` (a timeout, a connection refused, a 5xx, a
+   404 or 429) is LiteLLM's trouble and passes with waiting: a page
+   degrades on it, showing "unavailable" and never a zero. `BackendRequestError`
+   (any other 4xx) is LiteLLM refusing a request our code built with the
+   master key, so a bug of ours: it is logged with its traceback where it
+   is raised, no page catches it, and the 500 handler says so. Before the
+   split (2026-12-10) a 422 from an oversized page was shown as a project
+   with zero usage. The project is a LiteLLM team whose alias is the project's
    LDAP name; the team id is cached in-process, warmed at startup and
    fail-fast if LiteLLM is down.
 3. LiteLLM mints the virtual key into Postgres. The secret is shown once,
