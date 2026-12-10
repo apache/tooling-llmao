@@ -28,6 +28,7 @@ from box import Box
 from llmao.deployment import AWAITING, HEALTHY, LOADING, Deployment
 from llmao.fleet import (
     Fleet,
+    _is_dialable_host,
     normalize_peer_ip,
     validate_fleet,
 )
@@ -116,6 +117,50 @@ def _place(fleet, mapping) -> None:
             ports=Box({str(k): int(v) for k, v in ports.items()}),
         )
     fleet.apply_rentals(Listing("Vast", rentals))
+
+
+def test_only_a_public_address_is_dialable():
+    assert _is_dialable_host("203.0.113.10")
+    assert _is_dialable_host("198.51.100.8")
+    assert _is_dialable_host("8.8.8.8")
+    assert _is_dialable_host("10.1.2.3")
+    assert _is_dialable_host("gpu.example")
+    assert not _is_dialable_host("127.0.0.1")
+    assert not _is_dialable_host("::1")
+    assert not _is_dialable_host("::ffff:127.0.0.1")
+    assert not _is_dialable_host("169.254.169.254")
+    assert not _is_dialable_host("0.0.0.0")
+    assert not _is_dialable_host("224.0.0.1")
+
+
+def test_a_listing_that_reports_a_metadata_address_leaves_the_server_unplaced():
+    cfg = _cfg({"podid0example": [["qwen3-8b", 8001]]})
+    models = load_models(EXAMPLE)
+    validate_fleet(cfg, models=models)
+    fleet = Fleet.from_cfg(cfg, models=models)
+    rental = Rental(
+        provider="Vast",
+        id="r0",
+        label="x",
+        url="",
+        usd_per_hour=None,
+        host="169.254.169.254",
+        name="podid0example",
+        status="running",
+        ports=Box({"8001": 80}),
+    )
+    fleet.apply_rentals(Listing("Vast", {rental.id: rental}))
+    assert fleet.servers[0].address is None
+
+    called = []
+
+    class _Client:
+        async def get(self, *args, **kwargs):
+            called.append(args)
+
+    found = asyncio.run(fleet._discovery_probes(_Client(), rental, rental.host, 0.0))
+    assert found == {}
+    assert called == []
 
 
 def _approvable(cfg, models):

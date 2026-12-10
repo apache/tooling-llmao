@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import ipaddress
 import json
 import logging
 import pathlib
@@ -80,6 +81,25 @@ if TYPE_CHECKING:
     from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments, LiteLLMHealthReport
 
 _LOGGER = logging.getLogger(__name__)
+
+
+def _is_dialable_host(host: str) -> bool:
+    """False for an address the portal must never dial with a bearer.
+
+    Rentals live at public provider addresses. A listing that reports a
+    loopback, link-local (the cloud metadata endpoint 169.254.169.254
+    included), multicast or unspecified address is wrong or hostile, so the
+    server is left unplaced rather than probed, keyed and registered as a
+    route. A non-IP string (a hostname) is left for the caller to resolve;
+    only literal IPs are judged here. An IPv4-mapped IPv6 address is judged
+    as the IPv4 it wraps.
+    """
+    try:
+        ip = ipaddress.ip_address(normalize_peer_ip(host))
+    except ValueError:
+        return True
+    return not (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified)
+
 
 _FLEET_NUMBERS = (
     "health_interval_s",
@@ -817,7 +837,15 @@ class Fleet:
             # come from. A Rental with no address or no map (a stopped pod)
             # says nothing; the last values stand until the report has them
             # again.
-            if rental.host:
+            if rental.host and not _is_dialable_host(rental.host):
+                _LOGGER.warning(
+                    "fleet: refusing an internal address for %s from %s %s: %r",
+                    srv.host,
+                    rental.provider,
+                    rental.id,
+                    rental.host,
+                )
+            elif rental.host:
                 srv.address = rental.host
             if rental.ports:
                 _set_public_port(srv, rental.ports, rental.provider.lower())
@@ -936,7 +964,7 @@ class Fleet:
         self, client: httpx.AsyncClient, rental: Rental, host: str, now: float
     ) -> dict[int, VllmProbe]:
         """Probe each vLLM listen port a running rental publishes, by listen port; empty when nothing can be dialed."""
-        if not host or (rental.status and not rental.running):
+        if not host or not _is_dialable_host(host) or (rental.status and not rental.running):
             return {}
         out = {}
         for listen, public in rental.ports.items():
