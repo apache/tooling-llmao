@@ -578,16 +578,100 @@ models:
         0.7 / 0.8 / 20 with presence_penalty 1.5 when not. Not yet served or
         measured here.
 
-  # Our own model, trained from scratch with trashpanda on Apache Software
-  # Foundation source code. A base model: it continues text and was never
+  # Needs vLLM 0.35 or later for the looped Inkling 2 architecture, its
+  # reasoning and tool parsers and its DSpark speculator: unreleased as of
+  # 2026-12-09, so a nightly (vllm/vllm-openai:nightly). The flags below come
+  # from its recipe at recipes.vllm.ai/thinkingmachines/Inkling-2-Mini.
+  - model_name: inkling-2-mini
+    litellm_params:
+      model: hosted_vllm/inkling-2-mini
+    model_info:
+      vllm:
+        # Thinking Machines' own checkpoint, already mixed NVFP4 and MXFP8:
+        # there is no BF16 build to choose against. Native on Blackwell
+        # (including DGX Spark); the recipe runs it on Hopper too, and on
+        # Ampere and Ada (SM80-89) with BF16 expert activations, so the A100
+        # rentals here qualify, more slowly.
+        model: thinkingmachines/Inkling-2-Mini
+        source:
+          kind: hf
+        # About 20 GB of checkpoint, the vision encoder and the DSpark draft
+        # head included. Rounded up so the fit check fails closed.
+        vram_gb: 24
+        # 20 GB of weights; room for the torch compile cache.
+        disk_gb: 30
+        # 131072, matching the others. Native maximum is 1,048,576; the
+        # recipe caps H100 and DGX Spark at 262144 to fit.
+        max_model_len: 131072
+        # KV cache per token, ESTIMATED: config.json was not available to
+        # derive it. The 12 loop-core layers run three passes, each with its
+        # own cache, so 48 caches per token, half of them or more sliding-
+        # window (1024 tokens) and so nearly free at long context. The
+        # recipe's figure, about 1.8 concurrent 1M-token requests on one
+        # GB200 at the default cache dtype, works out to roughly 72 KB per
+        # token; halved for fp8 and rounded up. Replace it with the figure
+        # vLLM logs at startup ("GPU KV cache size: N tokens") once served.
+        kv_bytes_per_token: 40960
+        args:
+          - --kv-cache-dtype
+          - fp8
+          - --enable-prefix-caching
+          - --enable-chunked-prefill
+          # Lower than the 16384 the larger models use: a smaller prefill
+          # chunk keeps the activation peak down and leaves more of the card
+          # to the cache, which this model's 48 cache layers need. A first
+          # guess for an 80GB or 96GB card; see the note at the top of this
+          # file.
+          - --max-num-batched-tokens
+          - "8192"
+          # inkling for both, per the recipe. Not yet verified against the
+          # model's real output; see the gemma4 note on parser names.
+          - --reasoning-parser
+          - inkling
+          - --enable-auto-tool-choice
+          - --tool-call-parser
+          - inkling
+          # Not taken yet, to try once the model serves: the recipe's DSpark
+          # speculative decoding, from the head in the same checkpoint:
+          # --speculative-config '{"method":"dspark","num_speculative_tokens":7,"draft_sample_method":"probabilistic"}'
+      display_name: "Inkling 2 Mini"
+      good_for: "Code, images and agents that use tools, fast for its quality: MoE with 3.4B active. Always thinks a little, so not instant to start answering."
+      context_window: 131072
+      # Apache-2.0 weights, with Thinking Machines' Model Acceptable Use
+      # Policy alongside.
+      license: Apache-2.0
+      openness: open-weight
+      weights_distribution: "thinkingmachines/Inkling-2-Mini (HF, NVFP4 + MXFP8) · vLLM"
+      training_data_provenance: "undisclosed (Thinking Machines): publicly available, licensed third-party, internal and synthetic text, images and video, per the card"
+      provenance_record: absent
+      # A 23-layer ViT in the checkpoint. Not yet verified with a test image
+      # as the others were.
+      modality: text+vision
+      supports_thinking: true
+      # The card: the minimum reasoning effort "does not fully disable
+      # reasoning". Its effort levels and how to set them are not
+      # documented, so reasoning_effort_levels is left out until measured.
+      thinks_by_default: true
+      notes: >-
+        Looped MoE transformer: 24 layers, the middle 12 run three times with
+        shared weights (48 layer passes per token), 26.4B total and 3.4B
+        active (5.4B effective with the loops), 8 of 128 experts per token,
+        hybrid local and global attention, and a DSpark speculator head.
+        Native 1M context, served at 131072. Thinking Machines report
+        SWE-bench Verified 79.2% and Terminal Bench 2.1 71.6%; one user found
+        it more accurate than qwen3.8-27b at NVFP4 on their own work. Not yet
+        served or measured here.
+
+  # Our own models, trained from scratch with trashpanda on Apache Software
+  # Foundation source code. Base models: they continue text and were never
   # taught to chat or use tools.
   #
   # hosted_vllm/ because validate_models requires it for every vLLM recipe.
   # Under hosted_vllm/, LiteLLM sends even a /v1/completions request to vLLM's
   # /v1/chat/completions (LiteLLM's docs: text completion for a chat provider
   # goes to its chat endpoint), and LiteLLM's /health check is a chat request
-  # too. A base model has no chat template, so vLLM would refuse both. The
-  # --chat-template below is a pass-through: it joins the messages' text with
+  # too. A base model has no chat template, so vLLM would refuse both. Each
+  # entry's --chat-template is a pass-through: it joins the messages' text with
   # no roles or markers, so a chat request becomes plain text to continue.
   # /v1/completions, /v1/chat/completions and LiteLLM's health check then all
   # work.
@@ -645,3 +729,57 @@ models:
         repositories it scores 0.735 bits per byte; on a code-pair bug test,
         0.898 accuracy, ahead of GPT-2 and Pythia-160M. Weak at plain
         English. Not yet served or measured here.
+
+  - model_name: trashpanda-cogcore-89m-apache
+    litellm_params:
+      model: hosted_vllm/trashpanda-cogcore-89m-apache
+    model_info:
+      vllm:
+        model: ata-systems/trashpanda-cogcore-89m-apache
+        source:
+          kind: hf
+        # 88.8M parameters at FP32 is 0.36 GiB; rounded up so the fit check
+        # fails closed. It fits beside anything.
+        vram_gb: 1
+        # 0.36G of weights plus the tokenizer and provenance bundle.
+        disk_gb: 1
+        # Trained at a 2048-token context: an architectural ceiling, not a
+        # choice. The card asks for exactly this.
+        max_model_len: 2048
+        # KV cache per token: keys and values, 24 layers, 2 KV heads of 64,
+        # four bytes each at FP32 (2 x 24 x 2 x 64 x 4). Derived from the
+        # card (hidden 512 over 8 query heads), not measured; check
+        # num_key_value_heads and head_dim in its config.json.
+        kv_bytes_per_token: 24576
+        args:
+          # Trained and exported in FP32, and FP32 costs nothing at this
+          # size. If vLLM refuses FP32 on a rental, bfloat16 (untested).
+          - --dtype
+          - float32
+          # Pass-through chat template; see the note above. BOS first, as the
+          # tokenizer adds it to a plain prompt. Single-line form; the
+          # installer quotes it with shlex and escapes the % for supervisor.
+          - --chat-template
+          - "{{ bos_token }}{% for m in messages %}{{ m.content }}{% endfor %}"
+          # No reasoning or tool parser: it has neither.
+      display_name: "trashpanda cogcore 89M (Apache code)"
+      good_for: "Completing Java code and writing a method body from its Javadoc, with four times the 110M's context. Continues text; doesn't follow instructions or chat."
+      context_window: 2048
+      license: Apache-2.0
+      openness: "open source: weights, training code and training data"
+      weights_distribution: "ata-systems/trashpanda-cogcore-89m-apache (HF, FP32) · vLLM"
+      training_data_provenance: "documented: source code from 300 Apache Software Foundation repositories (about 202M tokens, mostly Java), listed in the export's provenance manifest"
+      provenance_record: "present: trashpanda provenance bundle in the export (python -m trashpanda provenance verify <export>)"
+      modality: text
+      supports_thinking: false
+      thinks_by_default: false
+      notes: >-
+        Qwen3 architecture (24 layers, width 512, 8 query heads sharing 2
+        key/value heads), 89M parameters, 32k vocabulary, 2048-token context.
+        Trained from scratch in about 27 hours on two Titan X (Pascal) cards,
+        on the same 300 repositories and 800M-token budget as trashpanda-110m.
+        Give it the start of a file or a Javadoc comment, not a question. On
+        held-out Apache repositories it scores 0.738 bits per byte, level with
+        the 110M; on the code-pair bug test 0.848 against the 110M's 0.898,
+        within run-to-run noise by its card. Somewhat better English than the
+        110M, still weak. Not yet served or measured here.
