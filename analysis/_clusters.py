@@ -45,7 +45,7 @@ from typing import TYPE_CHECKING
 import _core
 
 from llmao import fmt
-from llmao.prompt_log import day_file
+from llmao.prompt_log import day_files
 
 if TYPE_CHECKING:
     import argparse
@@ -105,7 +105,7 @@ def run_build(ap: argparse.ArgumentParser, args: argparse.Namespace) -> int:
         for day in days:
             # A day with no file is not read and not recorded: the default
             # span reaches past the retention, so most of its days have none.
-            if day in scanned or day_file(log_dir, day) is None:
+            if day in scanned or not day_files(log_dir, day):
                 continue
             # The day's name first, so a slow day is seen to be in progress.
             print(f"reading {day}: ", end="", flush=True)

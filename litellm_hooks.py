@@ -391,6 +391,10 @@ class PromptLog(CustomLogger):
         super().__init__()
         self.dir = directory
         self.retention_days = retention_days
+        # This writer's own file when the host runs more than one proxy
+        # (llmao/prompt_log.py says why); the untagged one otherwise. A
+        # malformed tag stops the proxy here rather than naming a file.
+        self.pattern = _record.sink_pattern(_record.instance_tag())
         # loguru's default handler prints to stderr; a record there would
         # put every prompt in the journal. Gone before the sink is added.
         try:
@@ -398,7 +402,7 @@ class PromptLog(CustomLogger):
         except ValueError:
             pass
         self._sink = _loguru.add(
-            str(directory / _record.SINK_PATTERN),
+            str(directory / self.pattern),
             format="{message}",
             level="INFO",
             filter=lambda r: bool(r["extra"].get("prompt_log")),
@@ -467,5 +471,10 @@ def __getattr__(name: str) -> Any:
     global _prompt_log
     if _prompt_log is None:
         _prompt_log = PromptLog.from_settings()
-        _PROMPT_LOGGER.info("prompt log: writing to %s, kept %d days", _prompt_log.dir, _prompt_log.retention_days)
+        _PROMPT_LOGGER.info(
+            "prompt log: writing to %s/%s, kept %d days",
+            _prompt_log.dir,
+            _prompt_log.pattern,
+            _prompt_log.retention_days,
+        )
     return _prompt_log

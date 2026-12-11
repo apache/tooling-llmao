@@ -40,6 +40,7 @@ import datetime as dt
 import gzip
 import json
 import math
+import os
 import pathlib
 import re
 import shutil
@@ -53,16 +54,45 @@ from box import Box
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
-# One file per UTC day. The sink's pattern is loguru's; the plain name is
-# what the reader looks for, then the gzipped one the rotation leaves.
+# One file per UTC day per writer. The sink's pattern is loguru's; the plain
+# name is what the reader looks for, then the gzipped one the rotation leaves.
+#
+# A host may run more than one LiteLLM, so that one can be restarted while
+# the other serves. Each then writes its own file, named with the tag in
+# LLMAO_LITELLM_INSTANCE: loguru does not support two processes on one file,
+# and two would interleave a long record's writes and race each other's
+# midnight rotation, one gzipping the file while the other still appends.
+# Unset, the name is the untagged one this module has always used, so a
+# single proxy and every file it already wrote are unaffected.
 FILE_PREFIX = "prompts-"
 FILE_SUFFIX = ".jsonl"
-SINK_PATTERN = FILE_PREFIX + "{time:YYYY-MM-DD!UTC}" + FILE_SUFFIX
+INSTANCE_ENV = "LLMAO_LITELLM_INSTANCE"
+# It goes into a file name, and the reader parses it back out of one.
+_INSTANCE_TAG = re.compile(r"[a-z0-9]{1,16}")
+_DAY_FILE = re.compile(r"(?:\.(?P<tag>[a-z0-9]{1,16}))?" + re.escape(FILE_SUFFIX) + r"(?P<gz>\.gz)?")
 
 
-def day_file_name(day: dt.date) -> str:
-    """'prompts-2026-11-01.jsonl'."""
-    return f"{FILE_PREFIX}{day.isoformat()}{FILE_SUFFIX}"
+def instance_tag(environ: Mapping[str, str] | None = None) -> str | None:
+    """This writer's tag, or None for the single untagged file; a malformed one is refused."""
+    raw = ((os.environ if environ is None else environ).get(INSTANCE_ENV) or "").strip()
+    if not raw:
+        return None
+    if not _INSTANCE_TAG.fullmatch(raw):
+        raise ValueError(f"{INSTANCE_ENV}={raw!r}: want 1-16 of a-z and 0-9")
+    return raw
+
+
+def sink_pattern(tag: str | None = None) -> str:
+    """loguru's file pattern for a writer: 'prompts-{time:...}.jsonl', or '....a.jsonl' with a tag."""
+    return FILE_PREFIX + "{time:YYYY-MM-DD!UTC}" + (f".{tag}" if tag else "") + FILE_SUFFIX
+
+
+SINK_PATTERN = sink_pattern()
+
+
+def day_file_name(day: dt.date, tag: str | None = None) -> str:
+    """'prompts-2026-11-01.jsonl', or 'prompts-2026-11-01.a.jsonl' for a tagged writer."""
+    return f"{FILE_PREFIX}{day.isoformat()}" + (f".{tag}" if tag else "") + FILE_SUFFIX
 
 
 def _stamp(epoch: float | None) -> str | None:
@@ -186,32 +216,43 @@ def record(payload: Mapping, purpose: str | None = None) -> dict:
     )
 
 
-def day_file(log_dir: pathlib.Path, day: dt.date) -> pathlib.Path | None:
-    """The day's file, plain while the day is open or just closed, gzipped after rotation; None if neither."""
-    plain = log_dir / day_file_name(day)
-    if plain.exists():
-        return plain
-    packed = plain.with_name(plain.name + ".gz")
-    return packed if packed.exists() else None
+def day_files(log_dir: pathlib.Path, day: dt.date) -> list[pathlib.Path]:
+    """The day's files, one per writer: plain while the day is open or just closed, gzipped after rotation.
+
+    Untagged first, then by tag. Empty when the day has none. A writer with
+    both is mid-rotation, and the plain one is still the whole of it.
+    """
+    stem = f"{FILE_PREFIX}{day.isoformat()}"
+    chosen: dict[str, pathlib.Path] = {}
+    for path in sorted(log_dir.glob(stem + "*")):
+        m = _DAY_FILE.fullmatch(path.name[len(stem) :])
+        if m is None:
+            continue
+        tag = m["tag"] or ""
+        if tag not in chosen or not m["gz"]:
+            chosen[tag] = path
+    return [chosen[t] for t in sorted(chosen)]
 
 
 def read_day(log_dir: pathlib.Path, day: dt.date) -> Iterator[dict]:
-    """Every record of one day, plain or compressed; nothing when there is no file.
+    """Every record of one day, from every writer's file, plain or compressed; nothing when there are none.
+
+    One writer's records, then the next's: not merged by time. What reads a
+    day groups it by hour or by request, so the order inside a day is not
+    something anything relies on.
 
     A line that is not JSON is skipped rather than stopping the day: a
     write cut short by a restart leaves one, and one bad line must not
     cost the other hundred thousand. Plain dicts, as record() says.
     """
-    path = day_file(log_dir, day)
-    if path is None:
-        return
-    opener = gzip.open if path.suffix == ".gz" else open
-    with opener(path, "rt", encoding="utf-8") as f:
-        for line in f:
-            try:
-                yield json.loads(line)
-            except ValueError:
-                continue
+    for path in day_files(log_dir, day):
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rt", encoding="utf-8") as f:
+            for line in f:
+                try:
+                    yield json.loads(line)
+                except ValueError:
+                    continue
 
 
 # ---- what counts as demand ----------------------------------------------
@@ -310,7 +351,7 @@ def rollup(records: Iterable[Mapping]) -> Box:
 
 def rollup_json(log_dir: pathlib.Path, day: dt.date) -> Box:
     """What `llmao-prompt-log rollup --json <day>` prints: the rollup, and whether the day had a file."""
-    found = day_file(log_dir, day) is not None
+    found = bool(day_files(log_dir, day))
     out = rollup(read_day(log_dir, day)) if found else Box(records=0, hours=[])
     return Box(day=day.isoformat(), found=found, **out)
 

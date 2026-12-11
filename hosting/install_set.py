@@ -75,6 +75,18 @@ def config_url(asfquart_url: str) -> str:
 HOST_HEADER = "X-LLMAO-Host"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse redirects so the fleet key is never resent to another URL.
+
+    urllib keeps the Authorization header across a redirect, including onto
+    plain http or another host. Returning None only lets another handler try;
+    raising HTTPError is what stops the fetch and reports the 3xx.
+    """
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, msg, headers, fp)
+
+
 def fetch_config(
     url: str,
     fleet_key: str,
@@ -100,8 +112,13 @@ def fetch_config(
         headers=headers,
         method="GET",
     )
+    # Do not follow redirects. urllib would resend the fleet key in the
+    # Authorization header to wherever a 3xx points, including a plain-http or
+    # off-origin target, so a redirect from the config URL could hand the key
+    # away. A moved endpoint is a config change, not something to chase blind.
+    opener = urllib.request.build_opener(_NoRedirect)
     try:
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with opener.open(req, timeout=timeout_s) as resp:
             status = getattr(resp, "status", 200)
             if status != 200:
                 raise SystemExit(f"config fetch HTTP {status} from {url}")
@@ -456,7 +473,12 @@ class RequireKey:
         for name, value in scope.get("headers") or ():
             if name == b"authorization":
                 scheme, _, token = value.decode("latin-1").partition(" ")
-                return scheme.lower() == "bearer" and hmac.compare_digest(token.strip(), self.key)
+                # Compare as bytes: hmac.compare_digest raises TypeError on a
+                # str with a code point above 255, so a non-ASCII bearer would
+                # 500 instead of being refused. Bytes fail closed.
+                presented = token.strip().encode("utf-8", "surrogatepass")
+                expected = self.key.encode("utf-8", "surrogatepass")
+                return scheme.lower() == "bearer" and hmac.compare_digest(presented, expected)
         return False
 
     async def __call__(self, scope: dict[str, Any], receive: Any, send: Any) -> None:
