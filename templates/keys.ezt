@@ -3,16 +3,31 @@
   <div class="mt-2">[include "flashes.ezt"]</div>
 
   <div class="d-flex justify-content-between align-items-center mb-3">
-    <h1 class="h3 mb-0">My Keys</h1>
+    <h1 class="h3 mb-0">[if-any is_self]My Keys[else]Keys for [subject][end]</h1>
+    [if-any is_self]
     <a class="btn btn-primary btn-sm" href="/keys/new">
       <i class="bi bi-plus-lg"></i> Create key
     </a>
+    [end]
   </div>
 
+  [if-any is_self]
   <p class="text-muted small">
     Personal access tokens bind your ASF identity to a project so usage is
     attributed to you. The secret is shown once when you create the key.
   </p>
+  [else][if-any in_full]
+  <p class="text-muted small">
+    Every key [subject] created, service keys included, and their draw on
+    each project. You see all of it as a site admin.
+  </p>
+  [else]
+  <p class="text-muted small">
+    What [subject] does in the projects you administer: [scope_h]. Their
+    keys elsewhere, their free-tier allowance and their requests are their
+    own, and are not shown.
+  </p>
+  [end][end]
 
   [if-any approvals]
   [for approvals]
@@ -108,11 +123,11 @@
     </table>
   </div>
   [else]
-  <p class="text-muted">No personal keys yet. <a href="/keys/new">Create one</a>.</p>
+  <p class="text-muted">[if-any is_self]No personal keys yet. <a href="/keys/new">Create one</a>.[else]No keys.[end]</p>
   [end]
 
   [if-any requests]
-  <h2 class="h5 mt-4 mb-2">My requests</h2>
+  <h2 class="h5 mt-4 mb-2">[if-any is_self]My requests[else]Requests[end]</h2>
   <ul class="list-group mb-3">
     [for requests]
     <li class="list-group-item d-flex justify-content-between align-items-start">
@@ -148,6 +163,7 @@
   </ul>
   [end]
 
+  [if-any is_self]
   <h2 class="h5 mt-4 mb-2">Request a key</h2>
   <p class="text-muted small">
     For work outside a project, or a service that needs its own identity.
@@ -155,7 +171,7 @@
     you, and never passes through anyone else.
   </p>
   <form method="post" action="/do-request-key" class="row g-2 mb-4">
-    <input type="hidden" name="after_path" value="/keys">
+    <input type="hidden" name="after_path" value="[after_path]">
     <div class="col-auto">
       <input class="form-control form-control-sm" type="text" name="purpose"
              placeholder="Purpose" aria-label="Purpose" style="width:11rem">
@@ -177,17 +193,18 @@
       </button>
     </div>
   </form>
+  [end]
 
   [if-any projects]
-  <h2 class="h5 mt-4 mb-2">My draw by project</h2>
+  <h2 class="h5 mt-4 mb-2">[if-any is_self]My draw by project[else]Draw by project[end]</h2>
   <div class="table-responsive">
     <table class="table table-sm align-middle">
       <thead>
         <tr>
           <th>Project</th>
-          <th class="text-end">My tokens</th>
+          <th class="text-end">Tokens</th>
           <th class="text-end">Project cap</th>
-          <th class="text-end">My spend</th>
+          <th class="text-end">Spend</th>
           <th class="text-end">Project budget</th>
         </tr>
       </thead>
@@ -205,7 +222,7 @@
     </table>
   </div>
   <p class="text-muted small">
-    Your draw against each project&rsquo;s total. Spend is real money on
+    Draw against each project&rsquo;s total. Spend is real money on
     commercial models; tokens on ASF-hosted models are a share of fleet
     capacity, estimated for comparison rather than billed.
   </p>
@@ -217,14 +234,14 @@
     <div class="modal-content">
       <form method="post" action="/do-revoke-key" id="revokeForm">
         <div class="modal-header">
-          <h2 class="modal-title fs-5" id="revokeModalLabel">Revoke personal key?</h2>
+          <h2 class="modal-title fs-5" id="revokeModalLabel">Revoke key?</h2>
           <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
         </div>
         <div class="modal-body">
           <p class="mb-2">This cannot be undone. Clients using this key will fail immediately.</p>
           <p class="mb-0">Purpose: <strong class="font-monospace" id="revokePurpose"></strong></p>
           <input type="hidden" name="token_id" id="revokeTokenId" value="">
-          <input type="hidden" name="after_path" id="revokeAfterPath" value="/keys">
+          <input type="hidden" name="after_path" id="revokeAfterPath" value="[after_path]">
         </div>
         <div class="modal-footer">
           <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancel</button>

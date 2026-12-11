@@ -122,7 +122,9 @@ log files and the fleet.
    Authorization toward a person is one decision too, made once:
    `Seam.person(viewer, uid)` returns a `Person` whose reads (keys, draw
    per key, allowance, draw per project, requests) are already cut to
-   what the viewer may see. The person themself and a site admin see all
+   what the viewer may see. The person page `/u/<uid>` is that view
+   rendered; `/keys`, My Keys, is the same page for oneself and
+   redirects there. The person themself and a site admin see all
    of it. A PMC member sees the slice in the projects they administer
    that the person holds keys in, and never the allowance or the
    requests, which are personal. Anyone else is refused. The projects

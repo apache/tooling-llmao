@@ -34,6 +34,7 @@ import asfquart.session
 
 from llmao import auth
 from llmao.proxy.errors import BackendRequestError, BackendUnavailableError
+from llmao.seam import AuthzError
 
 THIS_DIR = pathlib.Path(__file__).resolve().parent.parent
 
@@ -224,10 +225,31 @@ def test_an_uncaught_exception_goes_home_with_a_flash(monkeypatch):
 
     monkeypatch.setattr(pages, "basic_info", broken)
     # A page anyone signed in may see: an admin page would refuse before reaching the bug.
-    response, flashes = asyncio.run(_get("/keys"))
+    response, flashes = asyncio.run(_get("/u/someone"))
     assert response.status_code == 302
     assert response.headers["Location"] == "/"
     assert flashes == [("danger", "Something went wrong on that page. It has been logged.")]
+
+
+def test_my_keys_is_the_person_page_for_oneself(monkeypatch):
+    _signed_in(monkeypatch)
+    response, flashes = asyncio.run(_get("/keys"))
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/u/someone"
+    assert flashes == []
+
+
+def test_a_person_page_the_viewer_has_no_standing_for_sends_them_home_with_the_reason(monkeypatch):
+    _signed_in(monkeypatch)
+
+    async def person(identity, uid):
+        raise AuthzError(f"{identity.uid} shares no project with {uid}")
+
+    monkeypatch.setattr(_app().APP, "seam", types.SimpleNamespace(person=person), raising=False)
+    response, flashes = asyncio.run(_get("/u/alice"))
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/"
+    assert flashes == [("warning", "someone shares no project with alice")]
 
 
 def test_the_home_page_failing_does_not_bounce_to_itself(monkeypatch):

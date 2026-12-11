@@ -1497,22 +1497,47 @@ async def _flash_key_created(created, *, kind_label: str, keys_back: str, keys_c
 
 @APP.get("/keys")
 @asfquart.auth.require
+async def keys_list():
+    """My Keys is the person page for oneself; the address everyone knows still works."""
+    ident = await current_identity(APP.cfg)
+    return quart.redirect(f"/u/{ident.uid}")
+
+
+@APP.get("/u/<uid>")
+@asfquart.auth.require
 @APP.use_template(TEMPLATES / "keys.ezt")
-@page(title="My Keys")
-async def keys_list(result):
-    """My Keys — the allowance, the keys drawing on it, and project draw.
+@page()
+async def person_page(result, uid: str):
+    """One person: the allowance, the keys drawing on it, their requests and project draw.
 
     One page rather than two. The allowance is per PERSON: several free-tier
     keys share one million tokens, so a per-key "remaining" column would print
     the same figure on every row and imply each had its own budget. Per-key
     USED is the useful number anyway — it is how you find the key left running
     in a cron job.
+
+    The same page for everyone who may look: the seam's Person has already
+    cut every read to the viewer's standing, so the template only hides what
+    is not the viewer's to do -- creating a key, requesting one, exercising
+    an approval. A viewer with no standing never gets here: the seam refuses
+    and the page decorator sends them home with the reason.
     """
     ident = await current_identity(APP.cfg)
-    person = await APP.seam.person(ident, ident.uid)
+    person = await APP.seam.person(ident, uid)
+    after_path = f"/u/{uid}"
+    result.subject = uid
+    result.after_path = after_path
+    result.is_self = ezt.boolean(person.is_self)
+    result.in_full = ezt.boolean(person.in_full)
+    result.scope_h = person.scope and ", ".join(sorted(person.scope))
+    if person.is_self:
+        result.title = "My Keys"
+        result.nav = "keys"
+    else:
+        result.title = f"Keys for {uid}"
     result["keys"] = _key_rows(
         person.keys,
-        after_path="/keys",
+        after_path=after_path,
         used_by_token=await person.key_usage(),
     )
     result.has_project_keys = ezt.boolean(any(k.project not in PRETEND_PROJECTS for k in person.keys))

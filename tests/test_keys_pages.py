@@ -116,36 +116,67 @@ def _service_key(**over):
     return KeyInfo(**fields)
 
 
-def test_my_keys_table_renders_a_personal_key():
-    pages = _pages()
-    rows = pages._key_rows([_personal_key()], after_path="/keys", used_by_token={"tok-personal": 12345})
+def _person_page(*, subject="someone", is_self=True, in_full=True, scope_h=None, **fields):
+    """The person page's own fields, as person_page sets them, over the chrome."""
     data = _chrome(
-        has_project_keys=ezt.boolean(True),
-        allowance=None,
-        projects=[],
-        approvals=[],
-        requests=[],
-    )
-    data["keys"] = rows
-    html = _render("keys.ezt", data)
-    assert "laptop" in html
-    assert "tok-personal" in html
-    # The used column came from used_by_token rather than the dash.
-    assert "—" not in html.split("laptop")[1].split("</tr>")[0]
-
-
-def test_my_keys_table_renders_when_there_are_none():
-    pages = _pages()
-    data = _chrome(
+        subject=subject,
+        after_path=f"/u/{subject}",
+        is_self=ezt.boolean(is_self),
+        in_full=ezt.boolean(in_full),
+        scope_h=scope_h,
         has_project_keys=ezt.boolean(False),
         allowance=None,
         projects=[],
         approvals=[],
         requests=[],
     )
+    data.update(fields)
+    return data
+
+
+def test_my_keys_table_renders_a_personal_key():
+    pages = _pages()
+    rows = pages._key_rows([_personal_key()], after_path="/u/someone", used_by_token={"tok-personal": 12345})
+    data = _person_page(has_project_keys=ezt.boolean(True))
+    data["keys"] = rows
+    html = _render("keys.ezt", data)
+    assert "My Keys" in html and "Create key" in html and "Request a key" in html
+    assert "laptop" in html
+    assert "tok-personal" in html
+    # The used column came from used_by_token rather than the dash.
+    assert "—" not in html.split("laptop")[1].split("</tr>")[0]
+    # Revoking and requesting land back on this page, not a fixed address.
+    assert 'name="after_path" value="/u/someone"' in html
+
+
+def test_my_keys_table_renders_when_there_are_none():
+    pages = _pages()
+    data = _person_page()
     data["keys"] = pages._key_rows([])
     html = _render("keys.ezt", data)
     assert "No personal keys yet" in html
+
+
+def test_a_pmc_member_sees_the_slice_and_none_of_the_buttons_that_are_not_theirs():
+    pages = _pages()
+    data = _person_page(subject="alice", is_self=False, in_full=False, scope_h="airflow")
+    data["keys"] = pages._key_rows([_personal_key(user="alice")], after_path="/u/alice")
+    html = _render("keys.ezt", data)
+    assert '<h1 class="h3 mb-0">Keys for alice</h1>' in html
+    assert "projects you administer: airflow" in html
+    assert "Revoke" in html, "a PMC member may revoke a key of their project"
+    for not_theirs in ("Create key", "Request a key", "My requests", "My draw"):
+        assert not_theirs not in html, not_theirs
+
+
+def test_a_site_admin_sees_everything_and_is_told_so():
+    pages = _pages()
+    data = _person_page(subject="alice", is_self=False, in_full=True)
+    data["keys"] = pages._key_rows([])
+    html = _render("keys.ezt", data)
+    assert "You see all of it as a site admin" in html
+    assert "No keys." in html
+    assert "Create key" not in html and "Request a key" not in html
 
 
 def test_service_keys_table_renders_a_service_key():
