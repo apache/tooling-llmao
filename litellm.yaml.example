@@ -48,6 +48,12 @@ callback_settings:
     # Days a finished day's file is kept before loguru deletes it; the terms
     # promise this number. Production: 90, from Puppet.
     retention_days: 90
+    # Optional. When a host runs more than one proxy, each needs its own day
+    # files (loguru cannot share one between processes), named with this:
+    # prompts-<day>.<instance>.jsonl. 1-16 of a-z and 0-9. Production renders
+    # one config per proxy, litellm-4000.yaml and litellm-4001.yaml, each
+    # with its port here. Leave it out for a single proxy.
+    # instance: "4000"
 
 general_settings:
   # Proxy admin key (must start with sk-). Same value as config.yaml → litellm.master_key.

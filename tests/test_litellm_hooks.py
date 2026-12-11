@@ -151,9 +151,6 @@ def unbuilt(monkeypatch):
         built.close()
     monkeypatch.setattr(litellm_hooks, "_prompt_log", None)
     monkeypatch.setattr(litellm, "callback_settings", {}, raising=False)
-    # A host running two proxies sets this; a test inheriting it would write
-    # a tagged file the untagged assertions never find.
-    monkeypatch.delenv("LLMAO_LITELLM_INSTANCE", raising=False)
     yield
     built = litellm_hooks._prompt_log
     if built is not None:
@@ -351,24 +348,37 @@ def test_each_event_is_one_record_line_in_the_days_file_owned_by_root_alone(unbu
     assert '"hi"' not in path.read_text()
 
 
-def test_a_tagged_proxy_writes_its_own_days_file_and_not_the_shared_one(unbuilt, monkeypatch, tmp_path):
-    """Two proxies on a host each write their own file: loguru cannot share one."""
-    _settings(monkeypatch, dir=str(tmp_path))
-    monkeypatch.setenv("LLMAO_LITELLM_INSTANCE", "b")
+@pytest.mark.parametrize("instance", ["4001", 4001])
+def test_a_tagged_proxy_writes_its_own_days_file_and_not_the_shared_one(unbuilt, monkeypatch, tmp_path, instance):
+    """Two proxies on a host each write their own file: loguru cannot share one.
+
+    Production tags each by its port, which YAML reads as a number unquoted.
+    """
+    _settings(monkeypatch, dir=str(tmp_path), instance=instance)
     hook = litellm_hooks.prompt_log
     asyncio.run(hook.async_log_success_event(_event(), None, None, None))
     hook.complete()
     today = dt.datetime.now(dt.UTC).date().isoformat()
-    tagged = tmp_path / f"prompts-{today}.b.jsonl"
+    tagged = tmp_path / f"prompts-{today}.4001.jsonl"
     assert [json.loads(line)["call_id"] for line in tagged.read_text().splitlines()] == ["call-1"]
     assert oct(tagged.stat().st_mode & 0o777) == "0o600"
     assert not _today_file(tmp_path).exists()
 
 
-def test_a_malformed_tag_stops_the_proxy_rather_than_naming_a_file(unbuilt, monkeypatch, tmp_path):
+def test_the_environment_does_not_name_the_file(unbuilt, monkeypatch, tmp_path):
+    """The setting lives in litellm.yaml, where the process's configuration is read; nothing else names it."""
     _settings(monkeypatch, dir=str(tmp_path))
-    monkeypatch.setenv("LLMAO_LITELLM_INSTANCE", "../b")
-    with pytest.raises(ValueError, match="LLMAO_LITELLM_INSTANCE"):
+    monkeypatch.setenv("LLMAO_LITELLM_INSTANCE", "b")
+    hook = litellm_hooks.prompt_log
+    asyncio.run(hook.async_log_success_event(_event(), None, None, None))
+    hook.complete()
+    assert _today_file(tmp_path).exists()
+
+
+@pytest.mark.parametrize("bad", ["../b", "a.b", True])
+def test_a_malformed_tag_stops_the_proxy_rather_than_naming_a_file(unbuilt, monkeypatch, tmp_path, bad):
+    _settings(monkeypatch, dir=str(tmp_path), instance=bad)
+    with pytest.raises(RuntimeError, match=r"callback_settings\.prompt_log\.instance"):
         _ = litellm_hooks.prompt_log
     assert list(tmp_path.iterdir()) == []
 
