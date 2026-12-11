@@ -134,6 +134,23 @@ def test_a_pass_feeds_the_rollup_and_notes_a_rental_that_did_not_answer():
     assert hour.readings == 1
 
 
+def test_a_pass_hands_each_server_its_progress():
+    """The wedge check (Deployment.wedged) reads what the sampler records: in flight, and tokens processed."""
+    fleet = Fleet(None, [_server("203.0.113.10")])
+    sampler = MetricsSampler(fleet, HourlyRollup(15), interval_s=15)
+
+    async def one_pass():
+        async with httpx.AsyncClient(transport=httpx.MockTransport(lambda r: httpx.Response(200, text=METRICS))) as c:
+            await sampler.sample_once(c)
+
+    asyncio.run(one_pass())
+    (srv,) = fleet.deployments
+    assert srv.busy is True
+    assert srv.in_flight == 3
+    assert srv.progress_tokens == 212.0 + 131.0
+    assert srv.progress_at is not None
+
+
 _CACHE_INFO = """\
 # HELP vllm:num_requests_running Number of requests in model execution batches.
 # TYPE vllm:num_requests_running gauge

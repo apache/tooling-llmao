@@ -88,6 +88,14 @@ REJECTED = "rejected"
 FOREIGN = "foreign"
 CONFIGURED = "configured"
 
+# How long a server may hold requests without producing a token before it
+# reads Stalled: vLLM answers /health, so only its counters show that it has
+# stopped working. Ten minutes: longer than the longest prefill a slow card
+# does on a full window with others waiting, and no longer than a client's
+# usual read timeout, so a hung engine is out of routing before its callers
+# have given up twice.
+WEDGED_AFTER_S = 600
+
 # Consecutive probe passes a 401 must persist, with the host unlisted, before
 # Rejected becomes Foreign. A debounce for a transient refusal (vLLM
 # restarting before its key is in place), not time for an admin: about two
@@ -221,6 +229,14 @@ class Deployment:
         # errors, which is the sharpest failure mode in the stack. It has only
         # ever been visible by reading a vLLM startup log by hand.
         self.kv_cache_tokens: int | None = None
+        # Progress, from the same readings: whether vLLM had requests running
+        # or waiting, the tokens it had processed (prompt and generated, its
+        # totals since start), and when that total last moved or the server
+        # was last idle. See record_progress and wedged.
+        self.busy = False
+        self.progress_tokens: float | None = None
+        self.progress_at: float | None = None
+        self.in_flight = 0
         # The machine this server runs on, as its provider reports it
         # (llmao/rentals). None until a provider's set names this host,
         # which for a machine no provider lists is never. Once matched, the
@@ -436,6 +452,53 @@ class Deployment:
             return False
         return served > self.kv_cache_tokens
 
+    @property
+    def parallel_cap(self) -> int | None:
+        """How many requests one LiteLLM may send this server at once: full-window requests its KV cache holds.
+
+        The Models page's "long requests at once", per server. A request past
+        it waits in vLLM's queue for a slot, and on a slow card that wait
+        outlasts every client's timeout, so LiteLLM answers 429 at once
+        instead. Each proxy keeps its own count, so with two proxies up to
+        twice this reach vLLM, which still fits shorter requests. At least 1;
+        None until the sampler has read the cache, and then no cap is set.
+        """
+        if self.kv_cache_tokens is None or not self.context_window:
+            return None
+        return max(1, self.kv_cache_tokens // self.context_window)
+
+    def record_progress(self, sample: Any) -> None:
+        """One /metrics reading: is vLLM busy, and has it processed a token since the last one.
+
+        Idle counts as progress, and so does a total that went down (vLLM
+        restarted). Only a busy server whose total stands still runs the
+        wedged clock.
+        """
+        counters = sample.counters
+        tokens = float(counters.get("prompt_tokens", 0.0)) + float(counters.get("generation_tokens", 0.0))
+        self.in_flight = int(sample.running + sample.waiting)
+        busy = self.in_flight > 0
+        if not busy or self.progress_tokens is None or tokens != self.progress_tokens:
+            self.progress_at = sample.ts
+        self.progress_tokens = tokens
+        self.busy = busy
+
+    def wedged(self, now: float | None = None) -> bool:
+        """vLLM holds requests and has processed no token for WEDGED_AFTER_S: up, but not working.
+
+        /health keeps answering 200 from a hung engine, so without this the
+        server reads Healthy and LiteLLM keeps queueing requests that never
+        finish.
+        """
+        if not self.busy or self.progress_at is None:
+            return False
+        return ((now or time.time()) - self.progress_at) >= WEDGED_AFTER_S
+
+    @property
+    def wedged_display(self) -> str:
+        """How long the wedge has lasted, for the page and the log."""
+        return fmt.ago_short(self.progress_at) if self.progress_at is not None else ""
+
     def record_probe(self, found: VllmProbe) -> None:
         """One probe pass: keep the probe, step the history, name the state.
 
@@ -491,7 +554,11 @@ class Deployment:
         if self.state == HEALTHY and was != HEALTHY:
             _LOGGER.info("fleet server %s healthy", self.label)
         elif self.state in (UNHEALTHY, STALLED) and was not in (UNHEALTHY, STALLED):
-            _LOGGER.warning("fleet server %s %s (%s)", self.label, self.state, self.last_error)
+            if self.wedged(now):
+                why = f"{self.in_flight} requests, no tokens since {self.wedged_display}"
+            else:
+                why = self.last_error
+            _LOGGER.warning("fleet server %s %s (%s)", self.label, self.state, why)
         elif self.state == REJECTED and was != REJECTED:
             _LOGGER.warning("fleet server %s up but rejects our key", self.label)
         elif self.state == FOREIGN and was != FOREIGN:
@@ -627,7 +694,9 @@ class Deployment:
         A passing probe: Healthy, always -- including the first probe after a
         control-plane restart -- unless /v1/models refused the working key:
         Rejected, and Foreign once the refusal has run ``REJECTED_PASSES``
-        passes at a host no listing names. Loading not started (no config
+        passes at a host no listing names; or unless vLLM has held requests
+        without processing a token for ``WEDGED_AFTER_S`` (``wedged``):
+        Stalled, so it leaves LiteLLM, and Healthy again once it moves. Loading not started (no config
         fetch and no probe has reached vLLM, see ``loading_start``): Unhealthy
         if it is in LiteLLM and the probe failed (it was serving before a
         restart, now down); Stalled if nothing has answered at all for
@@ -651,6 +720,8 @@ class Deployment:
                 if self.unlisted and self.rejected_passes >= REJECTED_PASSES:
                     return FOREIGN
                 return REJECTED
+            if self.wedged(now):
+                return STALLED
             return HEALTHY
         start = self.loading_start
         if start is None:
@@ -735,11 +806,7 @@ def model_status(
     contexts = [d.context_window for d in healthy if d.context_window is not None]
     context = min(contexts) if contexts else None
 
-    slots = []
-    for d in healthy:
-        if not d.self_hosted or d.kv_cache_tokens is None or not d.context_window:
-            continue
-        slots.append(d.kv_cache_tokens // d.context_window)
+    slots = [d.kv_cache_tokens // d.context_window for d in healthy if d.self_hosted and d.parallel_cap is not None]
     concurrency = sum(slots) if slots else None
 
     return ModelStatus(

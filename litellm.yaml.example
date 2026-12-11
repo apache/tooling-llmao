@@ -55,6 +55,14 @@ callback_settings:
     # with its port here. Leave it out for a single proxy.
     # instance: "4000"
 
+router_settings:
+  # No retry of a timed-out request. The caller retries if it wants to;
+  # LiteLLM retrying as well put three copies of every timed-out request on
+  # a model server that was already too slow to answer the first, each held
+  # until its own timeout. Other errors keep LiteLLM's retries.
+  retry_policy:
+    TimeoutErrorRetries: 0
+
 general_settings:
   # Proxy admin key (must start with sk-). Same value as config.yaml → litellm.master_key.
   master_key: CHANGE_ME_MASTER_KEY

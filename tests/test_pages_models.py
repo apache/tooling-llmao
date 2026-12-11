@@ -42,6 +42,7 @@ from llmao.deployment import (
     STALLED,
     UNAVAILABLE,
     UNHEALTHY,
+    WEDGED_AFTER_S,
     Deployment,
 )
 from llmao.fleet import ORPHAN_PASSES, Fleet, remove_refusal
@@ -51,7 +52,7 @@ from llmao.provisioning import ConfigFetch
 from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments
 from llmao.reconcile import deployment_key
 from llmao.rentals import Listing, Rental
-from llmao.vllm_client import VllmProbe
+from llmao.vllm_client import Sample, VllmProbe
 from tests.test_fleet import EXAMPLE
 from tests.test_fleet_health import _deployment, _health, _intent, _record, _registered
 
@@ -969,3 +970,20 @@ def test_a_rental_that_rejects_our_key_is_work_needed_with_the_fix_named():
         "it may be someone else's now. If so, remove it from fleet.hosts."
     )
     assert pages.admin_actions(fleet, dep) == []
+
+
+def test_a_hung_engine_says_so_and_is_work_needed():
+    """/health answers from a hung vLLM; the reason names the requests going nowhere."""
+    pages = _app()
+    srv = _server("gemma", host="203.0.113.110")
+    now = time.time()
+    srv.record_progress(Sample(ts=now - WEDGED_AFTER_S - 60, running=4, waiting=9, counters={"generation_tokens": 5.0}))
+    srv.record_progress(Sample(ts=now, running=4, waiting=9, counters={"generation_tokens": 5.0}))
+    srv.state = srv.lifecycle(now)
+    assert srv.state == STALLED
+    fleet = _fleet(srv)
+    reason = pages._deployment_reason(fleet.deployments[0])
+    assert reason.startswith("vLLM answers, but its 13 requests have processed no token since ")
+    assert "Restarting its vLLM clears a hung engine." in reason
+    (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.110:8001"]
+    assert item.kind == STALLED

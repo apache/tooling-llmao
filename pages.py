@@ -761,6 +761,12 @@ def _deployment_reason(dep) -> str:
         return "No Vast or RunPod instance has this address; the rental may have ended."
     if dep.state == REJECTED:
         return "vLLM is up but rejects our key, so it was dropped from LiteLLM. Check the api key on the rental."
+    if dep.state == STALLED and dep.wedged():
+        return (
+            f"vLLM answers, but its {dep.in_flight} requests have processed no token since "
+            f"{dep.wedged_display} ago, so it was dropped from LiteLLM until they move. "
+            "Restarting its vLLM clears a hung engine."
+        )
     if dep.state == AWAITING:
         if dep.probe_display:
             return dep.probe_display
