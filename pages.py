@@ -582,7 +582,9 @@ def help_articles(directory: pathlib.Path | None = None) -> list:
     return found
 
 
+# Several variant URLs to reach the help pages.
 @APP.get("/help")
+@APP.get("/help/")
 @APP.get("/help/<slug>")
 @APP.use_template(TEMPLATES / "help.ezt")
 @page(title="Help")
