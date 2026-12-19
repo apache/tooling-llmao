@@ -22,6 +22,13 @@ Assumes Ubuntu-style system PostgreSQL is installed and running (not
 containers). Creates role + database if needed, generates a password,
 runs prisma generate + db push against LiteLLM's schema.
 
+NOT for the production host. Puppet owns that database and its role
+(litellm, not llmao). Run there, this script once handed the database to
+its own role: ``litellm`` kept its tables but lost the right to create new
+ones, and the next LiteLLM upgrade stopped at its first migration. So it
+now stops when the database exists under another owner, or when the host
+has a deployed llmao, instead of changing anything.
+
 Usage:
   uv run python bin/setup_litellm_db.py
 
@@ -43,6 +50,9 @@ DB_USER = "llmao"
 DB_NAME = "litellm"
 DB_HOST = "127.0.0.1"
 DB_PORT = "5432"
+
+# Present on a host Puppet has deployed llmao to; never on a laptop.
+PRODUCTION_MARKER = pathlib.Path("/opt/llmao/litellm.env")
 
 
 def _die(msg: str, code: int = 1) -> None:
@@ -83,17 +93,47 @@ $$;
 """
     )
     # CREATE DATABASE cannot run inside a DO block.
+    if _database_owner() is None:
+        _psql_as_postgres(f"CREATE DATABASE {DB_NAME} OWNER {DB_USER};")
+    _psql_as_postgres(f"GRANT ALL PRIVILEGES ON DATABASE {DB_NAME} TO {DB_USER};")
+
+
+def _database_owner() -> str | None:
+    """The role that owns DB_NAME, or None when there is no such database."""
     r = subprocess.run(
-        ["sudo", "-u", "postgres", "psql", "-tAc", f"SELECT 1 FROM pg_database WHERE datname = '{DB_NAME}'"],
+        [
+            "sudo",
+            "-u",
+            "postgres",
+            "psql",
+            "-tAc",
+            f"SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{DB_NAME}'",
+        ],
         check=True,
         capture_output=True,
         text=True,
     )
-    if r.stdout.strip() != "1":
-        _psql_as_postgres(f"CREATE DATABASE {DB_NAME} OWNER {DB_USER};")
-    else:
-        _psql_as_postgres(f"ALTER DATABASE {DB_NAME} OWNER TO {DB_USER};")
-    _psql_as_postgres(f"GRANT ALL PRIVILEGES ON DATABASE {DB_NAME} TO {DB_USER};")
+    return r.stdout.strip() or None
+
+
+def refusal(owner: str | None, production: bool) -> str | None:
+    """Why this script must not touch the database, or None when it may.
+
+    It never changes who owns an existing database: the owner is the role
+    that may create tables in it, and LiteLLM creates tables on upgrades.
+    """
+    if production:
+        return (
+            f"{PRODUCTION_MARKER} exists: this is a deployed llmao host, whose database and role "
+            "Puppet manages. This script is for a developer laptop; it changes nothing here."
+        )
+    if owner is not None and owner != DB_USER:
+        return (
+            f"Database {DB_NAME} exists and is owned by {owner}, not {DB_USER}. "
+            "This script will not change its owner. Use that role's database_url, or drop the "
+            "database first if it is a disposable local one."
+        )
+    return None
 
 
 def _litellm_schema_path() -> pathlib.Path:
@@ -123,6 +163,10 @@ def main() -> None:
             "Install and start Ubuntu postgresql, then re-run.\n"
             f"Detail: {e}"
         )
+
+    why = refusal(_database_owner(), PRODUCTION_MARKER.exists())
+    if why:
+        _die(why)
 
     password = secrets.token_urlsafe(24)
     print("Creating role/database if needed…", file=sys.stderr)
