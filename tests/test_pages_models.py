@@ -49,7 +49,7 @@ from llmao.fleet import ORPHAN_PASSES, Fleet, remove_refusal
 from llmao.intent import Approval, provider_intent
 from llmao.models import load_models
 from llmao.provisioning import ConfigFetch
-from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments
+from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments, LiteLLMHealthReport
 from llmao.reconcile import deployment_key
 from llmao.rentals import Listing, Rental
 from llmao.vllm_client import Sample, VllmProbe
@@ -987,3 +987,45 @@ def test_a_hung_engine_says_so_and_is_work_needed():
     assert "Restarting its vLLM clears a hung engine." in reason
     (item,) = [i for i in pages.attention_items(fleet) if i.ident == "gemma on 203.0.113.110:8001"]
     assert item.kind == STALLED
+
+
+def test_deployment_history_dates_changes_not_repeat_probes():
+    pages = _app()
+    dep = _deployment(_intent(model_name="gemma"))
+    fleet = _fleet(dep)
+    assert not pages.deployment_rows(fleet, admin=True)[0].latest
+    _record(dep, False, now=60, err="HTTP 503")
+    _record(dep, False, now=90, err="HTTP 503")
+    assert pages.deployment_rows(fleet, admin=True)[0].latest == "loading since 1970-01-01 00:01 UTC"
+    _record(dep, True, now=120)
+    _record(dep, True, now=180)
+    rows = pages.model_catalog_rows(fleet, [_catalog("gemma")], admin=True)
+    out = _render(rows, admin=True)
+    assert "healthy since 1970-01-01 00:02 UTC" in out
+    assert "loading since 1970-01-01 00:01 UTC" in out
+    public = pages.deployment_rows(fleet, admin=False)[0]
+    assert not public.history and not public.latest
+    assert len(dep.state_history) == 2
+
+
+def test_provider_history_tracks_registration_and_health():
+    dep = _deployment(provider_intent("example", "claude", "anthropic/claude", "https://api.example"))
+    fleet = _fleet()
+    fleet.deployments.append(dep)
+    _registered(dep)
+    fleet.update_litellm_deployments(LiteLLMDeployments.from_rows(dep.litellm, now=60))
+    pair = (dep.api_base, dep.litellm_model)
+    fleet.update_litellm_health(LiteLLMHealthReport(frozenset([pair]), frozenset(), 120))
+    fleet.update_litellm_health(LiteLLMHealthReport(frozenset([pair]), frozenset(), 180))
+    fleet.update_litellm_health(LiteLLMHealthReport(frozenset(), frozenset([pair]), 240))
+    fleet.update_litellm_deployments(LiteLLMDeployments.from_rows((), now=300))
+    assert list(dep.state_history) == [("pending", 60), (HEALTHY, 120), (UNHEALTHY, 240), ("no deployment", 300)]
+
+
+def test_flapping_deployment_keeps_only_recent_transitions():
+    dep = _deployment(_intent())
+    for at in range(1, 31):
+        _record(dep, True, now=at, key_rejected=bool(at % 2))
+    assert len(dep.state_history) == 20
+    assert dep.state_history[0][1] == 11
+    assert dep.state_history[-1] == (HEALTHY, 30)

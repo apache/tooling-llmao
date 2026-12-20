@@ -1106,7 +1106,6 @@ def deployment_rows(fleet, *, admin: bool) -> list:
             unhealthy = dep.state in (UNHEALTHY, STALLED, REJECTED, FOREIGN)
             awaiting = dep.state == AWAITING
             pending = False
-            state = dep.state
             # Awaiting contact: the rental has not fetched its config yet, so
             # there is nothing to load. Loading has a detail: vLLM is either
             # up with a 503 while the model loads, or not listening at all.
@@ -1132,14 +1131,6 @@ def deployment_rows(fleet, *, admin: bool) -> list:
             loading = False
             unhealthy = dep.in_litellm and dep.litellm_healthy is False
             pending = dep.in_litellm and dep.litellm_healthy is None
-            if serving:
-                state = "healthy"
-            elif unhealthy:
-                state = "unhealthy"
-            elif pending:
-                state = "pending"
-            else:
-                state = "no deployment"
             detail = ""
             listen = "—" if admin else ""
             public = dep.api_base if admin else ""
@@ -1149,6 +1140,13 @@ def deployment_rows(fleet, *, admin: bool) -> list:
             kv_cache = "—"
             context = "—"
             oversized = False
+        state = dep.display_state
+        history = []
+        if admin:
+            history = [
+                f"{name} since {dt.datetime.fromtimestamp(at, dt.UTC):%Y-%m-%d %H:%M UTC}"
+                for name, at in reversed(dep.state_history)
+            ]
         actions = admin_actions(fleet, dep) if admin else []
         usable = [a for a in actions if a.enabled]
         primary = [a for a in usable if a.is_add][:1]
@@ -1203,6 +1201,8 @@ def deployment_rows(fleet, *, admin: bool) -> list:
                 listen=listen,
                 public=public,
                 state=state,
+                latest=history[0] if history else "",
+                history=history[1:],
                 detail=detail,
                 last_ok=last_ok,
                 config_ago=config_ago,
