@@ -289,6 +289,9 @@ class Deployment:
         # LiteLLM's own /health verdict on it, from the last read that said
         # anything (Fleet.update_litellm_health). None until one does.
         self.litellm_health: LiteLLMHealth | None = None
+        # Monotonic deadline for the next manual check. Independent of the
+        # scheduled health read, which can be hours apart.
+        self.next_health_check = 0.0
         self.skew: list[str] = []
         # The last registration (or removal) call to LiteLLM that failed, and
         # when; cleared by the next one that succeeds.
@@ -590,6 +593,13 @@ class Deployment:
     def in_litellm(self) -> bool:
         """Whether LiteLLM has this deployment, as of the last read."""
         return bool(self.litellm)
+
+    @property
+    def health_check_id(self) -> str:
+        """Only a single, still intended LiteLLM registration can be checked by id."""
+        if self.unlisted or len(self.litellm) != 1:
+            return ""
+        return self.litellm[0].id
 
     @property
     def litellm_healthy(self) -> bool | None:

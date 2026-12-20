@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
-from llmao.deployment import FOREIGN, HEALTHY, REJECTED, STALLED, UNHEALTHY
+from llmao.deployment import FOREIGN, HEALTHY, REJECTED, STALLED, UNHEALTHY, Deployment
 from llmao.intent import provider_api_key
 from llmao.proxy.errors import BackendUnavailableError
 from llmao.reconcile import DeploymentKey, deployment_key, norm_base
@@ -224,7 +224,7 @@ class LiteLLMHealthReport:
 
 
 def health_from_body(body: Any, *, now: float) -> LiteLLMHealthReport:
-    """The one reader of a ``GET /health`` answer."""
+    """Read the fleet-wide ``GET /health`` answer by address and model."""
     body = body if isinstance(body, dict) else {}
 
     def pairs(name: str) -> frozenset[tuple[str, str]]:
@@ -504,6 +504,43 @@ class DeploymentManager:
         self._transport.raise_http(resp)
         _LOGGER.info("model/delete orphan %s@%s id=%s", row.model_name, row.api_base, row.id)
         await self._confirm()
+
+    async def check_deployment_health(self, model_id: str) -> Deployment:
+        """Request a single verdict without replacing the rest of the fleet's health."""
+        matches = [d for d in self.fleet.deployments if model_id and d.health_check_id == model_id]
+        if len(matches) != 1:
+            raise BackendUnavailableError("No single deployment matches this LiteLLM id. Refresh the Models page.")
+        dep = matches[0]
+        # Reserve before yielding. Even an unanswered check may have spent tokens.
+        now = time.monotonic()
+        if now < dep.next_health_check:
+            raise BackendUnavailableError("Wait five minutes between checks of this deployment.")
+        dep.next_health_check = now + 300
+        resp = await self._transport.request("GET", "health", params={"model_id": model_id})
+        if dep not in self.fleet.deployments or dep.health_check_id != model_id:
+            raise BackendUnavailableError("The deployment changed while LiteLLM was checking it.")
+        # A targeted request returns 503 for an unhealthy endpoint. A 503
+        # from the proxy itself, or an empty cache, says nothing about it.
+        if resp.status_code != 503:
+            self._transport.raise_http(resp)
+        try:
+            body = resp.json() if resp.content else {}
+        except ValueError as exc:
+            raise BackendUnavailableError("LiteLLM returned an invalid health report.") from exc
+        # LiteLLM includes model_id on both successful and failed checks.
+        # Providers can share an address, so require the exact id.
+        verdicts = [
+            healthy
+            for healthy, field in ((True, "healthy_endpoints"), (False, "unhealthy_endpoints"))
+            if isinstance(body, dict) and isinstance(body.get(field), list)
+            for row in body[field]
+            if isinstance(row, dict) and row.get("model_id") == model_id
+        ]
+        if len(verdicts) != 1 or (resp.status_code == 503 and verdicts[0]):
+            raise BackendUnavailableError("LiteLLM returned no clear verdict for this deployment.")
+        dep.litellm_health = LiteLLMHealth(verdicts[0], time.time())
+        self.fleet.refresh_skew(only=dep)
+        return dep
 
     async def check_health_skew(self) -> None:
         """Fetch LiteLLM's own GET /health (real completions; tokens), fold it into the fleet, refresh the badges."""

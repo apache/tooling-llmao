@@ -556,10 +556,10 @@ class Fleet:
             base = norm_base(dep.api_base)
             dep.litellm_health = report.verdict(base, dep.provider and dep.litellm_model)
 
-    def refresh_skew(self, now: float | None = None) -> None:
-        """Replace each deployment's stored badges with the ones it earns now; a new one is logged."""
+    def refresh_skew(self, now: float | None = None, *, only: Deployment | None = None) -> None:
+        """Refresh badges for the whole fleet or just the deployment checked by an admin."""
         stamp = now or time.time()
-        for dep in self.deployments:
+        for dep in self.deployments if only is None else (only,):
             badges = dep.badges(stamp)
             fresh = [badge for badge in badges if badge not in dep.skew]
             dep.skew = list(badges)

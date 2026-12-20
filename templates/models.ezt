@@ -134,12 +134,16 @@
               [for models.deployments.menu]
               <li>
                 <form method="post" action="[models.deployments.menu.post]"[if-any models.deployments.menu.confirm] data-confirm="[models.deployments.menu.confirm]"[end]>
+                  [if-any models.deployments.menu.model_id]
+                  <input type="hidden" name="model_id" value="[models.deployments.menu.model_id]">
+                  [else]
                   <input type="hidden" name="host" value="[models.deployments.menu.host]">
                   [if-any models.deployments.menu.name]
                   <input type="hidden" name="name" value="[models.deployments.menu.name]">
                   [end]
                   [if-any models.deployments.menu.port]
                   <input type="hidden" name="port" value="[models.deployments.menu.port]">
+                  [end]
                   [end]
                   <button type="submit" class="dropdown-item"
                           aria-label="[models.deployments.menu.aria]">[models.deployments.menu.label]</button>

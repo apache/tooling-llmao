@@ -589,7 +589,7 @@ def test_healthy_row_has_one_menu_entry_and_no_clutter():
     fleet = _fleet(_server("gemma"))
     row = pages.deployment_rows(fleet, admin=True)[0]
     assert row.primary == []
-    assert row.menu == []
+    assert [action.label for action in row.menu] == ["Check LiteLLM now"]
     assert row.badge_class == "text-bg-success"
     # The diagnostics line leaves out anything it has no value for.
     assert all(d.value and d.value != "—" for d in row.diags)
