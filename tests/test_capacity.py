@@ -496,3 +496,39 @@ def test_a_day_without_a_log_file_is_final_and_one_whose_tool_failed_is_tried_ag
         )
         == []
     )
+
+
+def test_door_refusals_keep_only_daily_counts_without_changing_model_demand():
+    store, records = _store()
+    failure = _spend(9, model="", failure="401_UNAUTHORIZED")
+    failure.metadata.error_information.update(error_class="AuthenticationError", error_message="private detail")
+    failure.requester_ip_address = "192.0.2.1"
+    failure.api_key = "key-identifier"
+    spend = [
+        failure,
+        failure,
+        Box(failure, api_key="second-identifier"),
+        Box(failure, requester_ip_address="192.0.2.2", metadata=None, api_key=None),
+        Box(failure, startTime="2026-11-02T00:00:00+00:00"),
+        _spend(9, model=""),
+        _spend(9, model="", failure="401", project="litellm-internal-health-check"),
+        _spend(9, failure="429_RATE_LIMIT"),
+    ]
+    metering = _Metering({DAY.isoformat(): spend})
+    rollup = DemandRollup(metering, store, keep_days=2)
+    assert asyncio.run(rollup.roll_up(DAY)) == 1
+    assert metering.asked == [DAY]
+    marker = asyncio.run(store.demand_days_done())[DAY.isoformat()]
+    assert marker.door == {
+        "total": 4,
+        "addresses": 2,
+        "tokens": 2,
+        "largest": 3,
+        "errors": {"AuthenticationError": 3, "unknown": 1},
+    }
+    stored = json.dumps(records)
+    for private in ("192.0.2.", "identifier", "private detail"):
+        assert private not in stored
+    (demand,) = asyncio.run(store.read_demand(1, today=DAY))
+    assert demand.requests == 1
+    assert demand.by_project.spark.refused == {"429_RATE_LIMIT": 1}
