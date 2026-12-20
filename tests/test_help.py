@@ -362,17 +362,42 @@ class _Seam:
         return []
 
 
+async def _get(path):
+    response = await _pages().APP.test_client().get(path)
+    return response.status_code, await response.get_data(as_text=True)
+
+
+@pytest.mark.parametrize("path", ["/missing", "/help/missing", "/help/404"])
+def test_missing_page_keeps_the_navigation_and_404_status(path):
+    status, body = asyncio.run(_get(path))
+    assert status == 404
+    assert "<h1>Page not found</h1>" in body
+    assert 'href="/help"' in body
+    assert 'href="/help/404"' not in body
+    assert "llmao-navbar" in body
+    assert "<footer" in body
+
+
+def test_missing_api_route_does_not_render_the_page_frame():
+    status, body = asyncio.run(_get("/v1/missing"))
+    assert status == 404
+    assert "llmao-navbar" not in body
+
+
+def test_missing_error_article_falls_back_to_the_default_404(monkeypatch, tmp_path):
+    monkeypatch.setattr(_pages(), "HELP_DIR", tmp_path)
+    status, body = asyncio.run(_get("/missing"))
+    assert status == 404
+    assert "llmao-navbar" not in body
+
+
 def test_help_route_shows_what_the_fleet_is_serving(monkeypatch):
     pages = _pages()
     monkeypatch.setattr(pages.APP, "models", _MODELS, raising=False)
     monkeypatch.setattr(pages.APP, "fleet", _fleet(serving=["qwen3-8b"], down=["gemma4-26b"]), raising=False)
     monkeypatch.setattr(pages.APP, "seam", _Seam(), raising=False)
 
-    async def get():
-        response = await pages.APP.test_client().get("/help/opencode")
-        return response.status_code, await response.get_data(as_text=True)
-
-    status, body = asyncio.run(get())
+    status, body = asyncio.run(_get("/help/opencode"))
     assert status == 200, body[:500]
     # One model in the generated map: the one the fleet is serving.
     assert body.count("&quot;context&quot;:") == 1
