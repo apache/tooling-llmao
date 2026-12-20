@@ -296,6 +296,7 @@ gemini_tool_turns = GeminiToolTurns()
 #       prompt_log:
 #         dir: /x1/llmao/prompt-log
 #         retention_days: 90
+#         instance: "4000"    # optional: this proxy's own file
 #
 # The instance is built the first time LiteLLM asks this module for
 # "prompt_log" (the module-level __getattr__ at the bottom), so a plain
@@ -344,6 +345,20 @@ def _prompt_log_retention(settings: Box) -> int:
     return days
 
 
+def _prompt_log_instance(settings: Box) -> str | None:
+    """This proxy's tag for its own day files, when the host runs more than one; None for the single file.
+
+    Production renders one litellm.yaml per proxy, named and tagged by its
+    port (litellm-4000.yaml, instance "4000"), so the file a process reads
+    says which log it writes. A malformed tag stops the proxy here rather
+    than naming a file.
+    """
+    try:
+        return _record.instance_tag(settings.get("instance"))
+    except ValueError as e:
+        raise RuntimeError(f"litellm.yaml: {_PROMPT_LOG_SETTING}.instance: {e}") from e
+
+
 # What a client can send to switch logging off, measured on 1.105.0 with
 # bin/check-no-log.py (docs/prompt-logging-design.md, "No opt-out"):
 #
@@ -387,14 +402,13 @@ def _opener(path: str, flags: int) -> int:
 class PromptLog(CustomLogger):
     """Records every request that flows through the proxy, one JSON line each, to the day's file."""
 
-    def __init__(self, directory: Path, retention_days: int):
+    def __init__(self, directory: Path, retention_days: int, instance: str | None = None):
         super().__init__()
         self.dir = directory
         self.retention_days = retention_days
         # This writer's own file when the host runs more than one proxy
-        # (llmao/prompt_log.py says why); the untagged one otherwise. A
-        # malformed tag stops the proxy here rather than naming a file.
-        self.pattern = _record.sink_pattern(_record.instance_tag())
+        # (llmao/prompt_log.py says why); the untagged one otherwise.
+        self.pattern = _record.sink_pattern(instance)
         # loguru's default handler prints to stderr; a record there would
         # put every prompt in the journal. Gone before the sink is added.
         try:
@@ -418,7 +432,7 @@ class PromptLog(CustomLogger):
     @classmethod
     def from_settings(cls) -> PromptLog:
         settings = _prompt_log_settings()
-        return cls(_prompt_log_dir(settings), _prompt_log_retention(settings))
+        return cls(_prompt_log_dir(settings), _prompt_log_retention(settings), _prompt_log_instance(settings))
 
     def close(self) -> None:
         """Flush and drop the sink; for tests that build more than one."""

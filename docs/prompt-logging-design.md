@@ -310,12 +310,14 @@ free-space figure on `/admin` beside the LiteLLM version check.
   thread; a restart mid-day reopens the same file.
 - **One file per writer,** when the host runs more than one proxy so one
   can restart while the other serves. Each takes a tag from
-  `LLMAO_LITELLM_INSTANCE` (1-16 of a-z and 0-9) and writes
-  `prompts-2026-11-01.<tag>.jsonl`. loguru does not support two processes
+  `callback_settings.prompt_log.instance` in its own `litellm.yaml` (1-16 of
+  a-z and 0-9) and writes `prompts-2026-11-01.<tag>.jsonl`. Production
+  renders one config per proxy, named and tagged by its port:
+  `litellm-4000.yaml` writes `prompts-2026-11-01.4000.jsonl`. loguru does not support two processes
   on one file: they would interleave a long record's writes and race each
   other's rotation, one gzipping the file while the other appends. The
   reader (`day_files`, `read_day`) takes every file for the day, untagged
-  and tagged. Unset, the name is the untagged one above.
+  and tagged. Without an instance, the name is the untagged one above.
 - **A write that fails** (disk full, permission lost) is caught by loguru,
   printed to stderr (the journal) and the record is dropped. It never
   reaches the request. Disk full is an incident, not something the hook

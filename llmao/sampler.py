@@ -136,6 +136,9 @@ class MetricsSampler:
             # restarted vLLM may have sized it differently.
             if sample.kv_cache_tokens is not None:
                 srv.kv_cache_tokens = sample.kv_cache_tokens
+            # Whether it is getting through its work: /health answers from a
+            # hung engine, so only these counters can show it has stopped.
+            srv.record_progress(sample)
 
     async def run(self) -> None:
         async with httpx.AsyncClient() as client:

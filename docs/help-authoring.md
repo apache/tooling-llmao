@@ -4,7 +4,7 @@
 
 A file that contains `[if-any`, `[repo]` or `[commit]` is run through EZT before Markdown. The data is NOT the page's `basic_info`; an article gets three fields only: `uid` (set when someone is signed in, None otherwise), `repo` (the GitHub URL) and `commit` (the running commit, which is how `terms.md` names the version being served). Write a literal `[` in that file as `[[]]`, which is how a Markdown link survives: `[[]My Keys](/keys)`.
 
-`faq.md` and `terms.md` are not guides: `HELP_UNLISTED` in `pages.py` keeps them out of the Help nav. The FAQ is linked from the nav directly, the terms from the footer.
+`HELP_UNLISTED` in `pages.py` keeps `faq.md`, `terms.md` and `404.md` out of the list of guides. The FAQ is linked from the nav directly, the terms from the footer. Missing pages render `404.md` with HTTP status 404, including requests for `/help/404` itself.
 
 User-facing pages name `https://llm.apache.org` and the OpenAI API. They do not name LiteLLM.
 

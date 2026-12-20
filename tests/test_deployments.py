@@ -24,7 +24,13 @@ from box import Box
 from llmao.deployment import AWAITING, HEALTHY, SKEW_DUPLICATED, UNHEALTHY
 from llmao.fleet import ORPHAN_PASSES, Fleet
 from llmao.intent import provider_intent
-from llmao.proxy.deployments import ORDER_SELF_HOSTED, ORDER_SPEND, DeploymentManager, deployments_from_model_info
+from llmao.proxy.deployments import (
+    ORDER_SELF_HOSTED,
+    ORDER_SPEND,
+    REQUEST_TIMEOUT_S,
+    DeploymentManager,
+    deployments_from_model_info,
+)
 from llmao.reconcile import DeploymentKey
 from tests.fake_transport import FakeTransport
 from tests.test_fleet import FLEET_KNOBS
@@ -483,6 +489,8 @@ def test_a_provider_deployment_is_built_from_config():
         "api_base": "https://api.x.ai/v1",
         "api_key": "xai-test",
         "order": ORDER_SPEND,
+        "timeout": REQUEST_TIMEOUT_S,
+        "stream_timeout": REQUEST_TIMEOUT_S,
     }
     # bought in, so in no access group: a pretend project's key cannot reach it
     assert dep.access_groups == set()

@@ -40,7 +40,6 @@ import datetime as dt
 import gzip
 import json
 import math
-import os
 import pathlib
 import re
 import shutil
@@ -58,28 +57,36 @@ if TYPE_CHECKING:
 # name is what the reader looks for, then the gzipped one the rotation leaves.
 #
 # A host may run more than one LiteLLM, so that one can be restarted while
-# the other serves. Each then writes its own file, named with the tag in
-# LLMAO_LITELLM_INSTANCE: loguru does not support two processes on one file,
-# and two would interleave a long record's writes and race each other's
-# midnight rotation, one gzipping the file while the other still appends.
-# Unset, the name is the untagged one this module has always used, so a
-# single proxy and every file it already wrote are unaffected.
+# the other serves. Each then writes its own file, named with the instance
+# in its litellm.yaml (callback_settings.prompt_log.instance; production
+# uses the proxy's port): loguru does not support two processes on one
+# file, and two would interleave a long record's writes and race each
+# other's midnight rotation, one gzipping the file while the other still
+# appends. Without one, the name is the untagged one this module has always
+# used, so a single proxy and every file it already wrote are unaffected.
 FILE_PREFIX = "prompts-"
 FILE_SUFFIX = ".jsonl"
-INSTANCE_ENV = "LLMAO_LITELLM_INSTANCE"
 # It goes into a file name, and the reader parses it back out of one.
 _INSTANCE_TAG = re.compile(r"[a-z0-9]{1,16}")
 _DAY_FILE = re.compile(r"(?:\.(?P<tag>[a-z0-9]{1,16}))?" + re.escape(FILE_SUFFIX) + r"(?P<gz>\.gz)?")
 
 
-def instance_tag(environ: Mapping[str, str] | None = None) -> str | None:
-    """This writer's tag, or None for the single untagged file; a malformed one is refused."""
-    raw = ((os.environ if environ is None else environ).get(INSTANCE_ENV) or "").strip()
-    if not raw:
+def instance_tag(raw: object) -> str | None:
+    """A writer's tag from its setting, or None for the single untagged file; a malformed one is refused.
+
+    A port written bare in YAML arrives as an int, and is taken as its digits.
+    """
+    if raw is None:
         return None
-    if not _INSTANCE_TAG.fullmatch(raw):
-        raise ValueError(f"{INSTANCE_ENV}={raw!r}: want 1-16 of a-z and 0-9")
-    return raw
+    # YAML reads a bare on, off, yes or no as a boolean, which is no name.
+    if isinstance(raw, bool):
+        raise ValueError(f"instance {raw!r}: want 1-16 of a-z and 0-9")
+    text = str(raw).strip()
+    if not text:
+        return None
+    if not _INSTANCE_TAG.fullmatch(text):
+        raise ValueError(f"instance {raw!r}: want 1-16 of a-z and 0-9")
+    return text
 
 
 def sink_pattern(tag: str | None = None) -> str:

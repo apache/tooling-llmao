@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
 
-from llmao.deployment import FOREIGN, HEALTHY, REJECTED, STALLED, UNHEALTHY
+from llmao.deployment import FOREIGN, HEALTHY, REJECTED, STALLED, UNHEALTHY, Deployment
 from llmao.intent import provider_api_key
 from llmao.proxy.errors import BackendUnavailableError
 from llmao.reconcile import DeploymentKey, deployment_key, norm_base
@@ -55,6 +55,14 @@ _LOGGER = logging.getLogger(__name__)
 # order as soon as any other deployment of the name has one.
 ORDER_SELF_HOSTED = 1
 ORDER_SPEND = 2
+
+# How long LiteLLM waits on a deployment, per attempt, for a request or the
+# next chunk of a stream. Apache's ProxyTimeout in front of the gateway is
+# 1800, so a request past this has no caller left; LiteLLM's own default,
+# 6000, kept every abandoned request on the model server for 100 minutes,
+# where it held a slot and queued the retries behind it. (LiteLLM's retry
+# policy in litellm.yaml stops it retrying a timeout itself.)
+REQUEST_TIMEOUT_S = 1800
 
 
 @dataclass(frozen=True)
@@ -73,6 +81,10 @@ class LiteLLMDeployment:
     model_name: str
     api_base: str
     key: DeploymentKey | None
+    # What it was registered with, of the settings llmao keeps current: the
+    # timeout and the cap on requests in flight. None when absent.
+    timeout: float | None = None
+    max_parallel_requests: int | None = None
 
     @property
     def host(self) -> str:
@@ -148,9 +160,25 @@ def deployments_from_model_info(body: Any, *, now: float) -> LiteLLMDeployments:
                 model_name=model_name,
                 api_base=norm_base(params["api_base"]),
                 key=key,
+                timeout=_number(params.get("timeout")),
+                max_parallel_requests=_whole(params.get("max_parallel_requests")),
             )
         )
     return LiteLLMDeployments.from_rows(tuple(out), now=now)
+
+
+def _number(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float | str):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _whole(value: Any) -> int | None:
+    number = _number(value)
+    return int(number) if number is not None and number.is_integer() else None
 
 
 def _rows_of(body: Any) -> list:
@@ -196,7 +224,7 @@ class LiteLLMHealthReport:
 
 
 def health_from_body(body: Any, *, now: float) -> LiteLLMHealthReport:
-    """The one reader of a ``GET /health`` answer."""
+    """Read the fleet-wide ``GET /health`` answer by address and model."""
     body = body if isinstance(body, dict) else {}
 
     def pairs(name: str) -> frozenset[tuple[str, str]]:
@@ -220,6 +248,10 @@ class DeploymentManager:
         self._cfg = cfg
         self.fleet = fleet
         self._transport = transport
+        # The limits each deployment was last registered again for. A LiteLLM
+        # that does not report them back would otherwise read as stale on
+        # every pass, and every pass would delete and add the row.
+        self._refreshed: dict[DeploymentKey, tuple] = {}
 
     def deployment_body(self, dep) -> dict:
         """POST /model/new payload for one deployment.
@@ -247,6 +279,7 @@ class DeploymentManager:
             if dep.self_hosted and dep.api_key:
                 params["api_key"] = dep.api_key
             params["order"] = ORDER_SELF_HOSTED
+        params.update(self.limits(dep))
 
         info: dict[str, Any] = {
             "self_hosted": dep.self_hosted,
@@ -276,6 +309,30 @@ class DeploymentManager:
             "litellm_params": params,
             "model_info": info,
         }
+
+    @staticmethod
+    def limits(dep) -> dict[str, Any]:
+        """The settings llmao keeps current on a deployment: its timeout, and on our rentals its cap.
+
+        The cap is ``Deployment.parallel_cap``, left out until the sampler
+        has read the server's KV cache. A row registered without one, or
+        with an older figure, is registered again by ``sync_selfhost``.
+        """
+        out: dict[str, Any] = {"timeout": REQUEST_TIMEOUT_S, "stream_timeout": REQUEST_TIMEOUT_S}
+        if dep.self_hosted and dep.parallel_cap is not None:
+            out["max_parallel_requests"] = dep.parallel_cap
+        return out
+
+    @staticmethod
+    def stale_limits(dep, rows: tuple[LiteLLMDeployment, ...]) -> bool:
+        """Whether any LiteLLM row for this deployment carries a timeout or cap other than ``limits`` gives now."""
+        want = DeploymentManager.limits(dep)
+        for row in rows:
+            if row.timeout != float(want["timeout"]):
+                return True
+            if row.max_parallel_requests != want.get("max_parallel_requests"):
+                return True
+        return False
 
     async def fetch_deployments(self) -> LiteLLMDeployments:
         """GET /model/info as a snapshot. Fetches only; the fleet is not touched. Raises when LiteLLM is down."""
@@ -402,6 +459,38 @@ class DeploymentManager:
                 dep.state in (UNHEALTHY, STALLED, REJECTED, FOREIGN) or (dep.unlisted and dep.state != HEALTHY)
             ):
                 await self._each(self.delete_deployment, dep)
+            elif (
+                dep.state == HEALTHY
+                and dep.in_litellm
+                and self.stale_limits(dep, dep.litellm)
+                and self._refreshed.get(dep.key) != self._wanted(dep)
+            ):
+                await self._each(self.refresh_limits, dep)
+
+    async def refresh_limits(self, key: DeploymentKey) -> bool:
+        """Register a serving deployment again, so LiteLLM holds its current timeout and cap.
+
+        Delete, then add: the two writes llmao already trusts, rather than
+        LiteLLM's PATCH, which reloads every model. Between them, about a
+        second, LiteLLM has no row for it; requests already running go on.
+        It happens once per deployment when these settings first arrive, and
+        again only if the server's KV cache changes size, which takes a vLLM
+        restart. The second proxy follows from the database.
+        """
+        dep = self.fleet.deployment(key)
+        _LOGGER.info("model/new again for %s: timeout or cap out of date", dep.label)
+        self._refreshed[key] = self._wanted(dep)
+        await self.delete_deployment(key)
+        wrote = await self.add_deployment(key)
+        if self.stale_limits(dep, dep.litellm):
+            # Once per figure: LiteLLM took the write but reports something
+            # else, and doing it again would only repeat the gap.
+            _LOGGER.warning("LiteLLM does not report the timeout or cap registered for %s", dep.label)
+        return wrote
+
+    @classmethod
+    def _wanted(cls, dep) -> tuple:
+        return tuple(sorted(cls.limits(dep).items()))
 
     async def check_config_skew(self) -> None:
         """Fetch the LiteLLM deployments, fold them into the fleet, and refresh every deployment's badges."""
@@ -415,6 +504,43 @@ class DeploymentManager:
         self._transport.raise_http(resp)
         _LOGGER.info("model/delete orphan %s@%s id=%s", row.model_name, row.api_base, row.id)
         await self._confirm()
+
+    async def check_deployment_health(self, model_id: str) -> Deployment:
+        """Request a single verdict without replacing the rest of the fleet's health."""
+        matches = [d for d in self.fleet.deployments if model_id and d.health_check_id == model_id]
+        if len(matches) != 1:
+            raise BackendUnavailableError("No single deployment matches this LiteLLM id. Refresh the Models page.")
+        dep = matches[0]
+        # Reserve before yielding. Even an unanswered check may have spent tokens.
+        now = time.monotonic()
+        if now < dep.next_health_check:
+            raise BackendUnavailableError("Wait five minutes between checks of this deployment.")
+        dep.next_health_check = now + 300
+        resp = await self._transport.request("GET", "health", params={"model_id": model_id})
+        if dep not in self.fleet.deployments or dep.health_check_id != model_id:
+            raise BackendUnavailableError("The deployment changed while LiteLLM was checking it.")
+        # A targeted request returns 503 for an unhealthy endpoint. A 503
+        # from the proxy itself, or an empty cache, says nothing about it.
+        if resp.status_code != 503:
+            self._transport.raise_http(resp)
+        try:
+            body = resp.json() if resp.content else {}
+        except ValueError as exc:
+            raise BackendUnavailableError("LiteLLM returned an invalid health report.") from exc
+        # LiteLLM includes model_id on both successful and failed checks.
+        # Providers can share an address, so require the exact id.
+        verdicts = [
+            healthy
+            for healthy, field in ((True, "healthy_endpoints"), (False, "unhealthy_endpoints"))
+            if isinstance(body, dict) and isinstance(body.get(field), list)
+            for row in body[field]
+            if isinstance(row, dict) and row.get("model_id") == model_id
+        ]
+        if len(verdicts) != 1 or (resp.status_code == 503 and verdicts[0]):
+            raise BackendUnavailableError("LiteLLM returned no clear verdict for this deployment.")
+        dep.litellm_health = LiteLLMHealth(verdicts[0], time.time())
+        self.fleet.refresh_skew(only=dep)
+        return dep
 
     async def check_health_skew(self) -> None:
         """Fetch LiteLLM's own GET /health (real completions; tokens), fold it into the fleet, refresh the badges."""

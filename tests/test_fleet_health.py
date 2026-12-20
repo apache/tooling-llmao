@@ -127,7 +127,19 @@ def _record(
 def _registered(dep, *, id: str = "id-1", api_base: str | None = None) -> None:
     """What a read of the LiteLLM deployments had for this one: a row stamped with its key at its dialable base."""
     base = norm_base(api_base or dep.api_base)
-    dep.litellm = (LiteLLMDeployment(id=id, model_name=dep.model_name, api_base=base, key=dep.key),)
+    # Registered by this code, so with the settings it keeps current; a row
+    # without them is one sync_selfhost registers again.
+    limits = DeploymentManager.limits(dep)
+    dep.litellm = (
+        LiteLLMDeployment(
+            id=id,
+            model_name=dep.model_name,
+            api_base=base,
+            key=dep.key,
+            timeout=float(limits["timeout"]),
+            max_parallel_requests=limits.get("max_parallel_requests"),
+        ),
+    )
 
 
 def _health(dep, healthy: bool, *, at: float | None = None) -> None:

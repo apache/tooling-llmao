@@ -112,6 +112,17 @@ def _render(template_name: str, data) -> str:
     return asfquart.utils.render(APP.load_template(TEMPLATES / template_name), data)
 
 
+@APP.errorhandler(404)
+async def _not_found(error):
+    if quart.request.path.startswith("/v1/"):
+        return error
+    doc = help_article("404")
+    if doc is None:
+        return error
+    result = await basic_info(doc.title)
+    return _render("help.ezt", _help_data(result, doc)), 404
+
+
 @APP.errorhandler(500)
 async def _server_error(_error):
     """An exception nothing caught: an application bug, by design.
@@ -533,7 +544,7 @@ def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list
 
 
 # Help pages that are not guides: linked from elsewhere, not listed in the nav.
-HELP_UNLISTED = ("faq", "terms")
+HELP_UNLISTED = ("404", "faq", "terms")
 
 
 def help_article(slug: str, directory: pathlib.Path | None = None, uid=None, models=()):
@@ -582,6 +593,13 @@ def help_articles(directory: pathlib.Path | None = None) -> list:
     return found
 
 
+def _help_data(result, doc):
+    result.title = doc.title
+    result.body = doc.html
+    result.guides = [item for item in help_articles() if item.slug not in HELP_UNLISTED]
+    return result
+
+
 # Several variant URLs to reach the help pages.
 @APP.get("/help")
 @APP.get("/help/")
@@ -589,14 +607,13 @@ def help_articles(directory: pathlib.Path | None = None) -> list:
 @APP.use_template(TEMPLATES / "help.ezt")
 @page(title="Help")
 async def help_page(result, slug: str = "index"):
+    if slug == "404":
+        quart.abort(404)
     models = help_models(getattr(APP, "models", ()), getattr(APP, "fleet", None))
     doc = help_article(slug, uid=result.uid, models=models)
     if doc is None:
         quart.abort(404)
-    result.title = doc.title
-    result.body = doc.html
-    result.guides = [item for item in help_articles() if item.slug not in HELP_UNLISTED]
-    return result
+    return _help_data(result, doc)
 
 
 _ROLLUP_LABEL = {
@@ -761,6 +778,12 @@ def _deployment_reason(dep) -> str:
         return "No Vast or RunPod instance has this address; the rental may have ended."
     if dep.state == REJECTED:
         return "vLLM is up but rejects our key, so it was dropped from LiteLLM. Check the api key on the rental."
+    if dep.state == STALLED and dep.wedged():
+        return (
+            f"vLLM answers, but its {dep.in_flight} requests have processed no token since "
+            f"{dep.wedged_display} ago, so it was dropped from LiteLLM until they move. "
+            "Restarting its vLLM clears a hung engine."
+        )
     if dep.state == AWAITING:
         if dep.probe_display:
             return dep.probe_display
@@ -786,6 +809,7 @@ def _action(**kwargs):
     kwargs["is_add"] = ezt.boolean(kind == "add")
     kwargs["is_remove"] = ezt.boolean(kind == "remove")
     kwargs.setdefault("port", "")
+    kwargs.setdefault("model_id", "")
     kwargs.setdefault("confirm", "")
     kwargs.setdefault("title", "")
     kwargs.setdefault("aria", f"{kwargs.get('label', '')} {kwargs.get('host', '')}".strip())
@@ -1147,6 +1171,16 @@ def deployment_rows(fleet, *, admin: bool) -> list:
         usable = [a for a in actions if a.enabled]
         primary = [a for a in usable if a.is_add][:1]
         menu = [a for a in usable if not a.is_add]
+        if admin and dep.health_check_id:
+            menu.append(
+                _action(
+                    label="Check LiteLLM now",
+                    aria=f"Check LiteLLM for {dep.label}",
+                    model_id=dep.health_check_id,
+                    post="/do-check-litellm",
+                    confirm=f"Check {dep.label}? This uses billable tokens." if dep.provider else "",
+                )
+            )
         litellm_health = (
             "healthy" if dep.litellm_healthy is True else ("unhealthy" if dep.litellm_healthy is False else "—")
         )
@@ -1249,6 +1283,22 @@ async def _done(ident, what: str, subject: str, sentence: str) -> None:
         await APP.actions.record(by=ident.uid, what=what, subject=subject, sentence=sentence)
     except BackendUnavailableError as e:
         _LOGGER.warning("could not keep the action %r: %s", sentence, e)
+
+
+@APP.post("/do-check-litellm")
+@asfquart.auth.require(LlmaoRequirements.site_admin)
+async def do_check_litellm():
+    """Ask LiteLLM about one deployment from its Models row."""
+    ident = await current_identity(APP.cfg)
+    form = await quart.request.form
+    try:
+        dep = await APP.backend.deployments.check_deployment_health((form.get("model_id") or "").strip())
+    except BackendUnavailableError as e:
+        await flash_danger(str(e))
+        return _see_other("/models")
+    verdict = "healthy" if dep.litellm_healthy else "unhealthy"
+    await _done(ident, "check_litellm", dep.label, f"LiteLLM reports {dep.label} as {verdict}.")
+    return _see_other("/models")
 
 
 @APP.post("/do-add-deployment")

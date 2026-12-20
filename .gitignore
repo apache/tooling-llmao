@@ -18,8 +18,10 @@ demo-state.json
 config.yaml
 apptoken.txt
 
-# LiteLLM proxy config with secrets — use litellm.yaml.example
+# LiteLLM proxy config with secrets — use litellm.yaml.example. Production
+# writes one per proxy, litellm-<port>.yaml, into the checkout.
 litellm.yaml
+litellm-*.yaml
 
 # A hand copy of the NodePing settings for bin/sync-nodeping.py --settings
 nodeping.yaml

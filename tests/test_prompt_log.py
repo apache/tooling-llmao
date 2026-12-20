@@ -202,25 +202,30 @@ def test_a_day_is_read_plain_or_gzipped_and_a_broken_line_is_skipped(tmp_path):
 # ---- more than one writer -----------------------------------------------
 #
 # Two LiteLLMs on one host, so one can restart while the other serves. Each
-# writes its own day file, tagged from LLMAO_LITELLM_INSTANCE; loguru cannot
-# share one between processes. Unset, nothing changes.
+# writes its own day file, tagged by callback_settings.prompt_log.instance in
+# its own litellm.yaml; loguru cannot share one between processes. Without
+# one, nothing changes.
 
 
-def test_a_writer_is_untagged_unless_the_environment_names_it():
-    assert prompt_log.instance_tag({}) is None
-    assert prompt_log.instance_tag({"LLMAO_LITELLM_INSTANCE": ""}) is None
-    assert prompt_log.instance_tag({"LLMAO_LITELLM_INSTANCE": " b "}) == "b"
+def test_a_writer_is_untagged_unless_its_setting_names_it():
+    assert prompt_log.instance_tag(None) is None
+    assert prompt_log.instance_tag("") is None
+    assert prompt_log.instance_tag(" b ") == "b"
+    # A port, quoted or bare in YAML.
+    assert prompt_log.instance_tag("4000") == "4000"
+    assert prompt_log.instance_tag(4000) == "4000"
     assert prompt_log.sink_pattern() == prompt_log.SINK_PATTERN
-    assert prompt_log.sink_pattern("b") == "prompts-{time:YYYY-MM-DD!UTC}.b.jsonl"
-    assert prompt_log.day_file_name(DAY, "b") == "prompts-2026-11-01.b.jsonl"
+    assert prompt_log.sink_pattern("4000") == "prompts-{time:YYYY-MM-DD!UTC}.4000.jsonl"
+    assert prompt_log.day_file_name(DAY, "4000") == "prompts-2026-11-01.4000.jsonl"
 
 
 def test_a_tag_that_would_not_survive_being_a_file_name_is_refused():
     # It is parsed back out of the name, so it may not hold the dot that
-    # separates it, a capital the reader does not match, or a path.
-    for bad in ("B", "a.b", "../x", "a/b", "x" * 17):
-        with pytest.raises(ValueError, match="LLMAO_LITELLM_INSTANCE"):
-            prompt_log.instance_tag({"LLMAO_LITELLM_INSTANCE": bad})
+    # separates it, a capital the reader does not match, or a path; nor be
+    # a YAML boolean, which names nothing.
+    for bad in ("B", "a.b", "../x", "a/b", "x" * 17, True, False):
+        with pytest.raises(ValueError, match="want 1-16 of a-z and 0-9"):
+            prompt_log.instance_tag(bad)
 
 
 def test_a_day_has_one_file_per_writer_and_mid_rotation_the_plain_one_wins(tmp_path):

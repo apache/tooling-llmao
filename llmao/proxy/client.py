@@ -36,6 +36,7 @@ import secrets
 import time
 from dataclasses import dataclass, field
 from typing import Any
+from urllib.parse import quote
 
 import httpx
 from asfpy.stopwatch import Stopwatch
@@ -1822,8 +1823,21 @@ class MemoryStore:
     def __init__(self, transport: Any):
         self._transport = transport
 
+    @staticmethod
+    def _path(key: str) -> str:
+        """The row's admin path, with the key encoded so it cannot change the path.
+
+        The key reaches here from a form field (an acknowledged notice, an
+        access-request id). A raw slash or ".." in it would let the HTTP
+        client climb out of /v1/memory and reach another admin route under
+        the master key. Percent-encoding the key keeps it one path segment.
+        Colons are left as-is: every llmao key uses them and LiteLLM's
+        {key:path} route matches them.
+        """
+        return f"v1/memory/{quote(key, safe=':')}"
+
     async def get(self, key: str) -> str | None:
-        resp = await self._transport.request("GET", f"v1/memory/{key}")
+        resp = await self._transport.request("GET", self._path(key))
         if resp.status_code == 404:
             return None
         self._transport.raise_http(resp)
@@ -1831,11 +1845,11 @@ class MemoryStore:
         return body.get("value") if isinstance(body, dict) else None
 
     async def put(self, key: str, value: str) -> None:
-        resp = await self._transport.request("PUT", f"v1/memory/{key}", json={"value": value})
+        resp = await self._transport.request("PUT", self._path(key), json={"value": value})
         self._transport.raise_http(resp)
 
     async def delete(self, key: str) -> None:
-        resp = await self._transport.request("DELETE", f"v1/memory/{key}")
+        resp = await self._transport.request("DELETE", self._path(key))
         if resp.status_code != 404:
             self._transport.raise_http(resp)
 
