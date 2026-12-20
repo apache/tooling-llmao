@@ -809,6 +809,7 @@ def _action(**kwargs):
     kwargs["is_add"] = ezt.boolean(kind == "add")
     kwargs["is_remove"] = ezt.boolean(kind == "remove")
     kwargs.setdefault("port", "")
+    kwargs.setdefault("model_id", "")
     kwargs.setdefault("confirm", "")
     kwargs.setdefault("title", "")
     kwargs.setdefault("aria", f"{kwargs.get('label', '')} {kwargs.get('host', '')}".strip())
@@ -1170,6 +1171,16 @@ def deployment_rows(fleet, *, admin: bool) -> list:
         usable = [a for a in actions if a.enabled]
         primary = [a for a in usable if a.is_add][:1]
         menu = [a for a in usable if not a.is_add]
+        if admin and dep.health_check_id:
+            menu.append(
+                _action(
+                    label="Check LiteLLM now",
+                    aria=f"Check LiteLLM for {dep.label}",
+                    model_id=dep.health_check_id,
+                    post="/do-check-litellm",
+                    confirm=f"Check {dep.label}? This uses billable tokens." if dep.provider else "",
+                )
+            )
         litellm_health = (
             "healthy" if dep.litellm_healthy is True else ("unhealthy" if dep.litellm_healthy is False else "—")
         )
@@ -1272,6 +1283,22 @@ async def _done(ident, what: str, subject: str, sentence: str) -> None:
         await APP.actions.record(by=ident.uid, what=what, subject=subject, sentence=sentence)
     except BackendUnavailableError as e:
         _LOGGER.warning("could not keep the action %r: %s", sentence, e)
+
+
+@APP.post("/do-check-litellm")
+@asfquart.auth.require(LlmaoRequirements.site_admin)
+async def do_check_litellm():
+    """Ask LiteLLM about one deployment from its Models row."""
+    ident = await current_identity(APP.cfg)
+    form = await quart.request.form
+    try:
+        dep = await APP.backend.deployments.check_deployment_health((form.get("model_id") or "").strip())
+    except BackendUnavailableError as e:
+        await flash_danger(str(e))
+        return _see_other("/models")
+    verdict = "healthy" if dep.litellm_healthy else "unhealthy"
+    await _done(ident, "check_litellm", dep.label, f"LiteLLM reports {dep.label} as {verdict}.")
+    return _see_other("/models")
 
 
 @APP.post("/do-add-deployment")
