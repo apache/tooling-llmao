@@ -35,7 +35,7 @@ repos:
     - id: zizmor
       args: [ --min-severity, low ]
 - repo: https://github.com/astral-sh/uv-pre-commit
-  rev: 0.9.26
+  rev: 0.12.2  # the same uv as CI (build.yml UV_VERSION), so both write the same lockfile revision
   hooks:
     - id: uv-lock
 - repo: local

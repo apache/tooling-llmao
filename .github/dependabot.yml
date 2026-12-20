@@ -103,8 +103,10 @@ updates:
         update-types:
           - version-update:semver-major
           - version-update:semver-minor
-      # The interpreter uv.lock was resolved against.
+      # The python:3.12-slim image is the vendor stage only: it runs pip
+      # --require-hashes for one pure-Python wheel and is discarded. What
+      # comes out is the same bytes whatever the image carried, and the pod
+      # runs the vLLM image, not this one. So no bump of it changes anything
+      # that runs: not a digest (declined as #135), not a minor, not a major.
+      # The tag carries no patch number, so patches were never tracked.
       - dependency-name: python
-        update-types:
-          - version-update:semver-major
-          - version-update:semver-minor
