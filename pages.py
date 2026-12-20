@@ -112,6 +112,17 @@ def _render(template_name: str, data) -> str:
     return asfquart.utils.render(APP.load_template(TEMPLATES / template_name), data)
 
 
+@APP.errorhandler(404)
+async def _not_found(error):
+    if quart.request.path.startswith("/v1/"):
+        return error
+    doc = help_article("404")
+    if doc is None:
+        return error
+    result = await basic_info(doc.title)
+    return _render("help.ezt", _help_data(result, doc)), 404
+
+
 @APP.errorhandler(500)
 async def _server_error(_error):
     """An exception nothing caught: an application bug, by design.
@@ -533,7 +544,7 @@ def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list
 
 
 # Help pages that are not guides: linked from elsewhere, not listed in the nav.
-HELP_UNLISTED = ("faq", "terms")
+HELP_UNLISTED = ("404", "faq", "terms")
 
 
 def help_article(slug: str, directory: pathlib.Path | None = None, uid=None, models=()):
@@ -582,6 +593,13 @@ def help_articles(directory: pathlib.Path | None = None) -> list:
     return found
 
 
+def _help_data(result, doc):
+    result.title = doc.title
+    result.body = doc.html
+    result.guides = [item for item in help_articles() if item.slug not in HELP_UNLISTED]
+    return result
+
+
 # Several variant URLs to reach the help pages.
 @APP.get("/help")
 @APP.get("/help/")
@@ -589,14 +607,13 @@ def help_articles(directory: pathlib.Path | None = None) -> list:
 @APP.use_template(TEMPLATES / "help.ezt")
 @page(title="Help")
 async def help_page(result, slug: str = "index"):
+    if slug == "404":
+        quart.abort(404)
     models = help_models(getattr(APP, "models", ()), getattr(APP, "fleet", None))
     doc = help_article(slug, uid=result.uid, models=models)
     if doc is None:
         quart.abort(404)
-    result.title = doc.title
-    result.body = doc.html
-    result.guides = [item for item in help_articles() if item.slug not in HELP_UNLISTED]
-    return result
+    return _help_data(result, doc)
 
 
 _ROLLUP_LABEL = {
