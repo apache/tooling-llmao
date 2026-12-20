@@ -646,7 +646,7 @@ class Seam:
             raise
 
     @require_member
-    async def project_usage(self, identity: Identity, project: str) -> list[Box]:
+    async def project_usage(self, identity: Identity, project: str, *, days: int = 7) -> list[Box]:
         """Per-principal draw for one project, service keys separated out.
 
         Member-gated: a project's internal breakdown is not public, and the
@@ -658,7 +658,7 @@ class Seam:
         the largest single consumer -- which is the thing a PMC most needs to
         see and the thing hiding it inside a person's row would obscure.
         """
-        rows = await self._backend.metering.rows(project)
+        rows = await self._backend.metering.rows(project, days=days)
         keys = await self._backend.keys.find(project=project)
         # token_id -> (display name, is_service). A service key is named by
         # its purpose, since the work is the script's, not its creator's;
@@ -862,5 +862,5 @@ class Seam:
         raise AuthzError("key not found or not revocable")
 
     @require_admin
-    async def project_activity(self, identity: Identity, project: str) -> list[dict]:
-        return await self._backend.metering.rows(project)
+    async def project_activity(self, identity: Identity, project: str, *, days: int = 7) -> list[dict]:
+        return await self._backend.metering.rows(project, days=days)

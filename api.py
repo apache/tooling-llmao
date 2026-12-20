@@ -153,11 +153,14 @@ async def vllm_config():
 async def project_usage(project: str):
     seam = APP.seam
     ident = await current_identity(APP.cfg)
-    rows = await seam.project_activity(ident, project)
-    total = round(sum(r.get("cost_usd", 0.0) for r in rows), 6)
+    info = await seam.team_status(ident, project)
+    days = info.token_window_days if info else 7
+    rows = await seam.project_activity(ident, project, days=days)
+    total = round(sum(r.get("total_cost_usd", r.get("cost_usd", 0.0)) for r in rows), 6)
     return {
         "project": project,
         "entries": rows,
+        "token_window_days": days,
         "total_cost_usd": total,
         "count": len(rows),
     }
@@ -175,6 +178,9 @@ async def project_budget(project: str):
     return {
         "project": project,
         "provisioned": True,
+        "token_cap": info.token_cap,
+        "token_window_days": info.token_window_days,
+        "budget_duration": info.budget_duration,
         "max_budget_usd": info.max_budget,
         "spend_usd": info.spend,
         "remaining_usd": round(max(0.0, info.max_budget - info.spend), 6),

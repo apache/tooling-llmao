@@ -150,7 +150,7 @@ class TeamInfo:
     grantor: str = GRANTOR_FREE_TIER
     # Optional legacy field; product PATs are not stored here.
     key: str = ""
-    # Weekly token allocation, in metadata rather than a LiteLLM field --
+    # Rolling token allocation, in metadata rather than a LiteLLM field --
     # LiteLLM meters dollars and this is capacity. Zero means unset, which
     # renders as "no cap" rather than as a cap of nothing.
     token_cap: int = 0
@@ -832,10 +832,10 @@ class UsageManager:
 
     _DAILY_PAGE_SIZE = 1000
 
-    async def rows(self, project: str | None) -> list[dict]:
+    async def rows(self, project: str | None, *, days: int = _SPEND_DAYS) -> list[dict]:
         """Spend rows for a project, or across all projects when None.
 
-        One row per (user, model) pair over the current week, carrying tokens
+        One row per (user, model, key) over the requested UTC days, carrying tokens
         and cost. Callers group it further -- the project page by member, My
         Keys by project -- which is why this returns rows rather than a
         summary: three pages want three groupings of the same query, and
@@ -846,7 +846,7 @@ class UsageManager:
         our own rentals is derived_capacity, and LiteLLM records it at $0.00;
         anything else has no tag and its cost is real.
         """
-        rows = await self._spend_rows()
+        rows = await self._spend_rows(days)
         if project is None:
             return rows
         return [r for r in rows if r.get("project") == project]
@@ -908,13 +908,9 @@ class UsageManager:
                 out[token] = out.get(token, 0) + int(r.get("total_tokens") or 0)
         return out
 
-    async def _spend_rows(self) -> list[Box]:
-        """This week's usage, one row per (user, project, model, key).
-
-        The daily rows carry a date as well; it is folded away here so that
-        no caller pays to add seven days together.
-        """
-        daily = await self._daily_rows(self._SPEND_DAYS)
+    async def _spend_rows(self, days: int = _SPEND_DAYS) -> list[Box]:
+        """Fold the requested days into one row per (user, project, model, key)."""
+        daily = await self._daily_rows(days)
 
         # Rows name a team by id; every page groups by project. Resolved here
         # rather than when the day is stored, so a day that closed before its
