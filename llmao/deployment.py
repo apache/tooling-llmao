@@ -56,6 +56,7 @@ from __future__ import annotations
 import ipaddress
 import logging
 import time
+from collections import deque
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -267,6 +268,8 @@ class Deployment:
         # Named by lifecycle. Awaiting contact until the rental fetches its
         # config (config_served_at) and the probes run; see lifecycle.
         self.state = AWAITING
+        # Keep a short history in memory like the probes, even on a flapping server.
+        self.state_history: deque[tuple[str, float]] = deque(maxlen=20)
         self.config_served_at: float | None = None
         self.last_ok = None
         self.fails = 0
@@ -502,6 +505,23 @@ class Deployment:
         """How long the wedge has lasted, for the page and the log."""
         return fmt.ago_short(self.progress_at) if self.progress_at is not None else ""
 
+    @property
+    def display_state(self) -> str:
+        """The Models row uses the last probe for rentals and registration plus health for providers."""
+        if self.self_hosted:
+            return self.state
+        if not self.in_litellm:
+            return "no deployment"
+        if self.litellm_healthy is None:
+            return "pending"
+        return HEALTHY if self.litellm_healthy else UNHEALTHY
+
+    def record_state(self, at: float) -> None:
+        """Keep the first observation of each state, including a return to an earlier one."""
+        state = self.display_state
+        if not self.state_history or self.state_history[-1][0] != state:
+            self.state_history.append((state, at))
+
     def record_probe(self, found: VllmProbe) -> None:
         """One probe pass: keep the probe, step the history, name the state.
 
@@ -554,6 +574,7 @@ class Deployment:
             self.rejected_passes = 0
         # The probe and the history above are the observation. The name comes from one place.
         self.state = self.lifecycle(now)
+        self.record_state(now)
         if self.state == HEALTHY and was != HEALTHY:
             _LOGGER.info("fleet server %s healthy", self.label)
         elif self.state in (UNHEALTHY, STALLED) and was not in (UNHEALTHY, STALLED):

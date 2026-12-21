@@ -515,6 +515,8 @@ class Fleet:
         intended = set()
         for dep in self.deployments:
             dep.litellm = snapshot.under(dep.key)
+            if dep.provider:
+                dep.record_state(snapshot.read_at)
             intended.add(dep.key)
         before = {(o.deployment.api_base, o.deployment.model_name): o.passes for o in self.orphans}
         orphans = []
@@ -555,6 +557,8 @@ class Fleet:
                 continue
             base = norm_base(dep.api_base)
             dep.litellm_health = report.verdict(base, dep.provider and dep.litellm_model)
+            if dep.provider:
+                dep.record_state(report.read_at)
 
     def refresh_skew(self, now: float | None = None, *, only: Deployment | None = None) -> None:
         """Refresh badges for the whole fleet or just the deployment checked by an admin."""
