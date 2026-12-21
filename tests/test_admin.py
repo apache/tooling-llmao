@@ -297,6 +297,30 @@ def test_capacity_page_renders_demand_beside_the_rentals():
     assert "Vast 9:8001" in out and "RTX 3060 x2" in out
     assert "Oct 19 to Oct 20" in out and ">ended<" in out
     assert "hours sampled" not in out
+    assert "$2.40/day average" in out
+    assert "Current rental" not in out
+    data.cards, _ = pages.capacity_cards(
+        [model],
+        [],
+        catalog={},
+        live={model.model_name},
+        today=day,
+        period_days=7,
+        current_rates={model.model_name: 0.25},
+    )
+    out = render()
+    assert "$2.40/day average" in out
+    assert "Current rental $0.250/hr ($6.00/day)" in out
+    data.cards, _ = pages.capacity_cards(
+        [model],
+        [],
+        catalog={},
+        live={model.model_name},
+        today=day,
+        period_days=7,
+        current_rates={model.model_name: None},
+    )
+    assert "Current rental rate unavailable" in render()
     # No rental preempted anything: no column. One did: the column, with the count on its line.
     assert "Preempted" not in out
     model.servers[0].preemptions = 7  # Box copied the line on construction

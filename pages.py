@@ -72,7 +72,14 @@ from llmao.fleet import (
     remove_refusal,
 )
 from llmao.models import VllmRecipe, catalog, load_models, model_available_for, model_in_service, ux_models
-from llmao.planning import Advisor, days_to_read, summarise_capacity, summarise_demand, summarise_spend
+from llmao.planning import (
+    Advisor,
+    current_rental_rates,
+    days_to_read,
+    summarise_capacity,
+    summarise_demand,
+    summarise_spend,
+)
 from llmao.prompt_log import log_dir
 from llmao.proxy.client import (
     PRETEND_PROJECTS,
@@ -2045,6 +2052,7 @@ async def admin_capacity(result):
         period_days=days,
         listed=listed,
         live_servers=live_servers,
+        current_rates=current_rental_rates(APP.fleet.servers),
     )
 
     # What to do about it, over the same period: the rules in planning.py,
@@ -2097,6 +2105,7 @@ def capacity_cards(
     period_days: int,
     listed: dict[str, str] | None = None,
     live_servers: set[str] = frozenset(),
+    current_rates: dict[str, float | None] | None = None,
 ) -> tuple[list, list]:
     """One card per model: what it served and what was asked of it, joined by name.
 
@@ -2118,7 +2127,12 @@ def capacity_cards(
     cards, dormant, cost = [], [], {}
     for name, pair in pairs.items():
         last = max(h for h in ((pair.supply and pair.supply.last_hour), (pair.demand and pair.demand.last_hour)) if h)
+        current = ""
+        if current_rates and name in current_rates:
+            rate = current_rates[name]
+            current = "rate unavailable" if rate is None else f"${rate:.3f}/hr ({fmt.money(rate * 24)}/day)"
         card = Box(
+            current_rental=current,
             model_name=name,
             display_name=catalog.get(name, name),
             live=ezt.boolean(name in live),
