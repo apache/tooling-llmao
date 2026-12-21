@@ -24,7 +24,14 @@ from box import Box
 
 from llmao.capacity import fold_demand
 from llmao.models import VllmRecipe
-from llmao.planning import Advisor, days_to_read, summarise_capacity, summarise_demand, summarise_spend
+from llmao.planning import (
+    Advisor,
+    current_rental_rates,
+    days_to_read,
+    summarise_capacity,
+    summarise_demand,
+    summarise_spend,
+)
 from llmao.prompt_log import NO_PROJECT
 from tests.test_capacity import DAY, _spend
 
@@ -343,3 +350,25 @@ def test_the_log_only_fields_are_summed_and_absent_rows_from_before_the_log_coun
     assert (m.ttft_p50_s, m.ttft_p95_worst_s) == (0.4, 2.0)
     (quiet,) = summarise_demand(fold_demand(DAY, [_spend(9)]), today=DAY, period_days=7)
     assert quiet.log_requests == 0 and quiet.ttft_p50_s is None
+
+
+def test_current_rental_rates_split_shared_hosts_and_require_complete_prices():
+    def server(model, host, rate, running=True):
+        return Box(
+            model_name=model,
+            host=host,
+            rental=Box(running=running, status="running" if running else "exited", usd_per_hour=rate),
+        )
+
+    servers = [
+        server("a", "shared", 1.50),
+        server("b", "shared", 1.50),
+        server("a", "second", 0.25),
+        server("b", "unknown", None),
+        server("c", "free", 0),
+        server("d", "stopped", 8, running=False),
+        Box(model_name="e", host="unplaced", rental=None),
+    ]
+    assert current_rental_rates(servers) == {"a": 1.0, "b": None, "c": 0, "e": None}
+    assert current_rental_rates(list(reversed(servers))) == current_rental_rates(servers)
+    assert current_rental_rates([]) == {}

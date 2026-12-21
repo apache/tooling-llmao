@@ -19,7 +19,7 @@
   <div class="row row-cols-2 row-cols-lg-4 g-3 mb-4">
     <div class="col"><div class="card h-100 admin-tile"><div class="card-body">
       <div class="admin-tile-figure">[fleet_cost_per_day]</div>
-      <div class="admin-tile-label"><i class="bi bi-hdd-stack" aria-hidden="true"></i> Rental per day</div>
+      <div class="admin-tile-label"><i class="bi bi-hdd-stack" aria-hidden="true"></i> Average rental per day</div>
     </div></div></div>
     <div class="col"><div class="card h-100 admin-tile"><div class="card-body">
       <div class="admin-tile-figure">[fleet_tokens_per_day]</div>
@@ -72,9 +72,12 @@
             [cards.display_name] <code class="model-id">[cards.model_name]</code>
             [if-any cards.live][else]<span class="badge text-bg-secondary ms-1">nothing serving it now</span>[end]
           </h2>
+          [if-any cards.current_rental]
+          <div class="small">Current rental [cards.current_rental]</div>
+          [end]
           [if-any cards.supply]
           <div class="small text-muted">
-            [cards.supply.cost_per_day]/day &middot; [cards.supply.tokens_per_day] tokens/day[if-any cards.supply.usd_per_mtok] &middot;
+            [cards.supply.cost_per_day]/day average &middot; [cards.supply.tokens_per_day] tokens/day[if-any cards.supply.usd_per_mtok] &middot;
             <span title="Rental divided by tokens served in the same hours, at the use the rentals actually had">[cards.supply.usd_per_mtok] per million tokens</span>[end]
           </div>
           [end]
@@ -116,7 +119,7 @@
         [end]
 
         <table class="table table-sm small mt-3 mb-0">
-          <thead><tr><th>Rental</th><th>Seen</th><th>Rental share</th><th class="text-end">Busy</th>[if-any cards.supply.servers_queued]<th class="text-end">Waiting</th>[end]<th class="text-end">KV peak</th>[if-any cards.supply.servers_preempted]<th class="text-end" title="Requests vLLM evicted from a full KV cache and ran again later">Preempted</th>[end]<th class="text-end">Tokens</th></tr></thead>
+          <thead><tr><th>Rental</th><th>Seen</th><th>Last recorded rental share</th><th class="text-end">Busy</th>[if-any cards.supply.servers_queued]<th class="text-end">Waiting</th>[end]<th class="text-end">KV peak</th>[if-any cards.supply.servers_preempted]<th class="text-end" title="Requests vLLM evicted from a full KV cache and ran again later">Preempted</th>[end]<th class="text-end">Tokens</th></tr></thead>
           <tbody>
             [for cards.supply.servers]
             <tr[if-any cards.supply.servers.status] class="text-muted"[end]>

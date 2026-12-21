@@ -29,7 +29,7 @@ from __future__ import annotations
 
 import calendar
 import datetime as dt
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from box import Box
@@ -203,6 +203,27 @@ def _server_lines(rows: list) -> list[Box]:
             )
         )
     return sorted(lines, key=lambda line: (line.first_hour, line.server))
+
+
+def current_rental_rates(servers: list) -> dict[str, float | None]:
+    """Hourly rental share per model, using the same split as the sampler.
+
+    Include every server on the host, even when a process is unreachable.
+    A missing price makes that model's total unknown, not a partial bill.
+    """
+    counts = Counter(server.host for server in servers)
+    rates: dict[str, float | None] = {}
+    for server in servers:
+        rental = server.rental
+        if rental is not None and rental.status and not rental.running:
+            continue
+        model = server.model_name
+        total = rates.get(model, 0.0)
+        if total is None or rental is None or not rental.status or rental.usd_per_hour is None:
+            rates[model] = None
+        else:
+            rates[model] = total + rental.usd_per_hour / counts[server.host]
+    return rates
 
 
 def summarise_capacity(rows: list, *, today: dt.date, period_days: int) -> Box:
