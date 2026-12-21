@@ -24,6 +24,7 @@ from unittest.mock import AsyncMock
 from llmao.proxy.client import BackendUnavailableError, TeamInfo
 from llmao.seam import Identity
 from tests.test_keys_pages import _chrome, _pages, _render
+from tests.test_page_bounce import _get, _signed_in
 from tests.test_seam import _seam
 from tests.test_usage import TODAY, YESTERDAY, _day, _entry, _usage
 
@@ -72,6 +73,7 @@ def test_project_page_and_api_agree_on_periods(monkeypatch):
 def test_one_day_window_starts_at_utc_midnight(monkeypatch):
     pages, _, _ = _project(monkeypatch, 1)
     data = asyncio.run(inspect.unwrap(pages.project_overview)(_chrome(), "tooling"))
+    assert data.window_h == "1 day"
     assert data.tokens_pct == 10
     assert data.members[0].spend_h == "$2.00"
 
@@ -93,10 +95,25 @@ def test_budget_reset_does_not_reset_rolling_usage(monkeypatch):
     assert data.tokens_pct == 56 and data.members[0].spend_h == "$12.00"
 
 
-def test_no_activity_or_team(monkeypatch):
-    pages, api, backend = _project(monkeypatch, 14)
-    backend.teams.info.return_value = None
+def test_no_activity_uses_configured_window(monkeypatch):
+    pages, _, backend = _project(monkeypatch, 14)
     backend.metering = _usage([])
     data = asyncio.run(inspect.unwrap(pages.project_overview)(_chrome(), "tooling"))
-    assert "No usage recorded in the last 7 days" in _render("project.ezt", data)
+    assert "No usage recorded in the last 14 days" in _render("project.ezt", data)
+
+
+def test_missing_team_redirects_before_loading_project_activity(monkeypatch):
+    pages, api, backend = _project(monkeypatch, 14)
+    _signed_in(monkeypatch)
+    backend.teams.info.return_value = None
+    monkeypatch.setattr(pages, "_work_pointer", AsyncMock(return_value=None))
+    monkeypatch.setattr(pages, "_notice_rows", AsyncMock(return_value=[]))
+    usage = AsyncMock(return_value=[])
+    monkeypatch.setattr(pages.APP.seam, "project_usage", usage)
+    response, flashes = asyncio.run(_get("/projects/tooling"))
+    assert response.status_code == 302
+    assert response.headers["Location"] == "/projects"
+    assert flashes == [("warning", "Project not found.")]
+    usage.assert_not_awaited()
+    pages.APP.seam.project_requests.assert_not_awaited()
     assert asyncio.run(inspect.unwrap(api.project_budget)("tooling"))["provisioned"] is False

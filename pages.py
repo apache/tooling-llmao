@@ -280,6 +280,9 @@ def page(*extra_exc, title: str = "llmao", category: str = "warning"):
                 # restart.
                 await quart.flash(str(e), category)
                 return quart.redirect(_safe_back())
+            # A redirect must leave its flash for the destination page.
+            if isinstance(data, quart.Response):
+                return data
             if data is None:
                 data = result
             data.flashes = _flash_rows()
@@ -1416,17 +1419,21 @@ async def project_overview(result, project: str):
     """
     ident = await current_identity(APP.cfg)
     status = await APP.seam.team_status(ident, project)
+    if status is None:
+        await flash_warning("Project not found.")
+        return quart.redirect("/projects")
+
     result.title = project
     result.project = project
     result.is_pmc = ezt.boolean(project in (ident.committees or []))
 
-    cap = status.token_cap if status else 0
-    days = status.token_window_days if status else 7
-    result.window_h = f"{days} day" if days == 1 else f"{days} days"
+    cap = status.token_cap
+    days = status.token_window_days
+    result.window_h = fmt.plural(days, "day")
     # LiteLLM resets the team's spend on its own schedule. Summing the
     # member rows would measure just the rolling token window instead.
-    budget = status.max_budget if status else 0
-    result.budget_duration = status.budget_duration if status else None
+    budget = status.max_budget
+    result.budget_duration = status.budget_duration
 
     # LiteLLM down is "unavailable", never a project with zero usage: a zero
     # is a claim about the project, and all we know is that we could not ask.
@@ -1448,7 +1455,7 @@ async def project_overview(result, project: str):
     # the dollars are what makes it comparable with commercial work.
     result.capacity_h = f"${tokens / 1_000_000 * CAPACITY_USD_PER_MTOK:,.2f}" if usage_known else "—"
 
-    result.spend_h = f"${status.spend:,.2f}" if status else "—"
+    result.spend_h = f"${status.spend:,.2f}"
     result.budget_h = f"${budget:,.0f}" if budget else None
     result.spend_pct = min(100, int(status.spend / budget * 100)) if budget else 0
 
