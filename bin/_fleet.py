@@ -538,7 +538,11 @@ COUNTERS = {
 }
 HISTOS = {
     "time_to_first_token_seconds": "ttft",
-    "time_per_output_token_seconds": "tpot",
+    "request_time_per_output_token_seconds": "tpot",
+    "inter_token_latency_seconds": "itl",
+    # vLLM renamed this token-gap histogram and briefly exported both
+    # names. Keep the samples apart so their counts are never added.
+    "time_per_output_token_seconds": "legacy_itl",
     "e2e_request_latency_seconds": "e2e",
 }
 
