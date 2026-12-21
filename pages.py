@@ -461,9 +461,9 @@ def _help_title(text: str, slug: str) -> str:
 
 
 # A help file that uses any of these is run through EZT first, with uid,
-# repo, commit, models and model (the first of models) as its data. basic_info() is not handed to an
-# article: this small context is all a page gets.
-_HELP_EZT_MARKS = ("[if-any ", "[repo]", "[commit]", "[for models]", "[model.")
+# repo, commit, models, model (the first of models) and the VS Code model
+# list when requested. An article never receives basic_info().
+_HELP_EZT_MARKS = ("[if-any ", "[repo]", "[commit]", "[for models]", "[model.", "[vscode_models]")
 
 # A harness's own system prompt and tool list run to several thousand
 # tokens, so a model with less context than this is no use in one, and the
@@ -543,6 +543,25 @@ def help_models(models: list, fleet=None, count: int = HELP_MODEL_COUNT) -> list
     return rows
 
 
+def _vscode_models(models: list) -> str:
+    """The models array for a VS Code Custom Endpoint using the Messages API."""
+    entries = []
+    for model in models:
+        entries.append(
+            {
+                "id": model.id,
+                "name": model.name,
+                "url": "https://llm.apache.org/v1/messages",
+                "toolCalling": bool(model.tools),
+                "vision": bool(model.vision),
+                # The input and the requested output share the context window.
+                "maxInputTokens": model.context - model.output,
+                "maxOutputTokens": model.output,
+            }
+        )
+    return json.dumps(entries, indent=2)
+
+
 # Help pages that are not guides: linked from elsewhere, not listed in the nav.
 HELP_UNLISTED = ("404", "faq", "terms")
 
@@ -571,7 +590,10 @@ def help_article(slug: str, directory: pathlib.Path | None = None, uid=None, mod
         buf = io.StringIO()
         # Without a fleet's say, the catalog's own first models show the shape.
         models = list(models) or help_models(load_models(THIS_DIR / "models.yaml"))
-        template.generate(buf, Box(uid=uid, repo=REPO_URL, commit=COMMIT, models=models, model=models[0]))
+        data = Box(uid=uid, repo=REPO_URL, commit=COMMIT, models=models, model=models[0])
+        if "[vscode_models]" in text:
+            data.vscode_models = _vscode_models(models)
+        template.generate(buf, data)
         text = buf.getvalue()
     return Box(
         slug=slug,
