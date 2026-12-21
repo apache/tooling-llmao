@@ -217,6 +217,10 @@ class KeyInfo:
     # metadata.tier: what kind of key this is (TIERS). Keys from before the
     # field were backfilled with it, so None is likewise a bare row.
     tier: str | None = None
+    # Limits on this key. Its tier may have changed since it was issued.
+    rpm_limit: int | None = None
+    tpm_limit: int | None = None
+    max_parallel_requests: int | None = None
 
     @property
     def is_service(self) -> bool:
@@ -273,6 +277,7 @@ def _normalize_key_obj(raw: Any) -> KeyInfo:
         last_used=last,
         blocked=bool(raw.get("blocked")),
         tier=tier,
+        **{name: raw[name] for name in _LIMIT_FIELDS if type(raw.get(name)) is int},
     )
 
 

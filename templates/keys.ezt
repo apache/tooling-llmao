@@ -95,6 +95,7 @@
         <tr>
           <th>Purpose</th>
           <th>Project</th>
+          [if-any is_site_admin]<th>Key rate limits</th>[end]
           <th class="text-end">Used this week</th>
           <th>Last used</th>
           <th>Created</th>
@@ -106,6 +107,7 @@
         <tr>
           <td class="font-monospace small">[keys.purpose]</td>
           <td>[if-any keys.project][keys.project][else]<span class="text-muted">[keys.no_project]</span>[end]</td>
+          [if-any is_site_admin]<td class="small">[keys.rate_limits]</td>[end]
           <td class="small font-monospace text-end">[keys.used_h]</td>
           <td class="small text-muted">[if-any keys.last_used_at]<span class="llmao-hover" title="[keys.last_used_at]">[keys.last_used_ago]</span>[else]&mdash;[end]</td>
           <td class="small text-muted">[if-any keys.created_at]<span class="llmao-hover" title="[keys.created_at]">[keys.created_ago]</span>[else]&mdash;[end]</td>

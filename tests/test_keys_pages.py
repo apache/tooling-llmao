@@ -31,6 +31,7 @@ import io
 import pathlib
 
 import ezt
+import pytest
 from box import Box
 
 from llmao.proxy.client import KeyInfo
@@ -147,6 +148,30 @@ def test_my_keys_table_renders_a_personal_key():
     assert "—" not in html.split("laptop")[1].split("</tr>")[0]
     # Revoking and requesting land back on this page, not a fixed address.
     assert 'name="after_path" value="/u/someone"' in html
+
+
+@pytest.mark.parametrize("template", ["keys.ezt", "keys_other.ezt"])
+def test_only_site_admins_see_the_rate_limits_for_each_key(template):
+    pages = _pages()
+    data = _person_page(is_self=False, can_create_service_key=ezt.boolean(True))
+    key = _service_key if template == "keys_other.ezt" else _personal_key
+    data["keys"] = pages._key_rows(
+        [
+            key(purpose="existing", rpm_limit=30, tpm_limit=90000, max_parallel_requests=2),
+            key(purpose="partial", rpm_limit=0),
+            key(purpose="unknown"),
+        ]
+    )
+    html = _render(template, data)
+    assert "Key rate limits" not in html and "requests/min" not in html
+
+    data.is_site_admin = ezt.boolean(True)
+    html = _render(template, data)
+    assert "Key rate limits" in html
+    assert "30 requests/min · 90,000 tokens/min · 2 concurrent" in html.split("existing")[1].split("</tr>")[0]
+    partial = html.split("partial")[1].split("</tr>")[0]
+    assert "0 requests/min" in partial and "tokens/min" not in partial and "concurrent" not in partial
+    assert '<td class="small">—</td>' in html.split("unknown")[1].split("</tr>")[0]
 
 
 def test_my_keys_table_renders_when_there_are_none():
