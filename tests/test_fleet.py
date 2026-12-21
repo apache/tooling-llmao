@@ -18,6 +18,7 @@
 """config_for_host: JSON for a client IP from fleet.hosts + models.yaml."""
 
 import asyncio
+import logging
 from pathlib import Path
 
 import httpx
@@ -28,6 +29,7 @@ from box import Box
 from llmao.deployment import AWAITING, HEALTHY, LOADING, Deployment
 from llmao.fleet import (
     Fleet,
+    _is_dialable_host,
     normalize_peer_ip,
     validate_fleet,
 )
@@ -116,6 +118,95 @@ def _place(fleet, mapping) -> None:
             ports=Box({str(k): int(v) for k, v in ports.items()}),
         )
     fleet.apply_rentals(Listing("Vast", rentals))
+
+
+def test_only_a_public_address_is_dialable():
+    assert _is_dialable_host("203.0.113.10")
+    assert _is_dialable_host("198.51.100.8")
+    assert _is_dialable_host("8.8.8.8")
+    # A private range stays allowed. The documentation addresses above are
+    # private to Python, and the fleet tests dial them.
+    assert _is_dialable_host("10.1.2.3")
+    assert not _is_dialable_host("127.0.0.1")
+    assert not _is_dialable_host("::1")
+    assert not _is_dialable_host("::ffff:127.0.0.1")
+    assert not _is_dialable_host("169.254.169.254")
+    assert not _is_dialable_host("0.0.0.0")
+    assert not _is_dialable_host("224.0.0.1")
+    # Not a literal IP. Providers report numeric addresses; a hostname, a
+    # dotted shorthand and a bracketed loopback are refused rather than dialed.
+    assert not _is_dialable_host("localhost")
+    assert not _is_dialable_host("gpu.example")
+    assert not _is_dialable_host("127.1")
+    assert not _is_dialable_host("[::1]")
+    # AWS IPv6 metadata. Private, so the checks above would allow it.
+    assert not _is_dialable_host("fd00:ec2::254")
+    assert not _is_dialable_host("FD00:EC2::254")
+
+
+def test_a_listing_that_reports_a_metadata_address_leaves_the_server_unplaced():
+    cfg = _cfg({"podid0example": [["qwen3-8b", 8001]]})
+    models = load_models(EXAMPLE)
+    validate_fleet(cfg, models=models)
+    fleet = Fleet.from_cfg(cfg, models=models)
+    rental = Rental(
+        provider="Vast",
+        id="r0",
+        label="x",
+        url="",
+        usd_per_hour=None,
+        host="169.254.169.254",
+        name="podid0example",
+        status="running",
+        ports=Box({"8001": 80}),
+    )
+    fleet.apply_rentals(Listing("Vast", {rental.id: rental}))
+    assert fleet.servers[0].address is None
+
+    called = []
+
+    class _Client:
+        async def get(self, *args, **kwargs):
+            called.append(args)
+
+    found = asyncio.run(fleet._discovery_probes(_Client(), rental, rental.host, 0.0))
+    assert found == {}
+    assert called == []
+
+
+def test_a_refused_address_is_warned_once_per_rental(caplog):
+    """The same bad listing is applied every reconcile; the warning is not."""
+    cfg = _cfg({"podid0example": [["qwen3-8b", 8001]]})
+    models = load_models(EXAMPLE)
+    validate_fleet(cfg, models=models)
+    fleet = Fleet.from_cfg(cfg, models=models)
+
+    def listing(host: str) -> Listing:
+        rental = Rental(
+            provider="Vast",
+            id="r0",
+            label="x",
+            url="",
+            usd_per_hour=None,
+            host=host,
+            name="podid0example",
+            status="running",
+            ports=Box({"8001": 80}),
+        )
+        return Listing("Vast", {rental.id: rental})
+
+    with caplog.at_level(logging.DEBUG, logger="llmao.fleet"):
+        fleet.apply_rentals(listing("localhost"))
+        fleet.apply_rentals(listing("localhost"))
+        fleet.apply_rentals(listing("127.1"))
+    assert fleet.servers[0].address is None
+    warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING and "refusing" in r.getMessage()]
+    debugs = [r.getMessage() for r in caplog.records if r.levelno == logging.DEBUG and "refusing" in r.getMessage()]
+    assert warnings == [
+        "fleet: refusing an internal address for podid0example from Vast r0: 'localhost'",
+        "fleet: refusing an internal address for podid0example from Vast r0: '127.1'",
+    ]
+    assert debugs == ["fleet: refusing an internal address for podid0example from Vast r0: 'localhost'"]
 
 
 def _approvable(cfg, models):

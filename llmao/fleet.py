@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+import ipaddress
 import json
 import logging
 import pathlib
@@ -80,6 +81,32 @@ if TYPE_CHECKING:
     from llmao.proxy.deployments import LiteLLMDeployment, LiteLLMDeployments, LiteLLMHealthReport
 
 _LOGGER = logging.getLogger(__name__)
+
+# The AWS IPv6 instance-metadata address. It is a private address, which this
+# check otherwise allows, and the portal runs on EC2.
+_AWS_IPV6_METADATA = ipaddress.ip_address("fd00:ec2::254")
+
+
+def _is_dialable_host(host: str) -> bool:
+    """False for an address the portal must never dial with a bearer.
+
+    Vast, Hetzner and RunPod report a numeric address. Anything that is not
+    a literal IP is refused: a hostname would be resolved again by the HTTP
+    client, and a shorthand such as ``127.1`` or a bracketed ``[::1]`` is
+    not a literal this check can trust. A literal loopback, link-local (the
+    cloud metadata endpoint 169.254.169.254 included), multicast or
+    unspecified address is refused, and so is fd00:ec2::254. Other private
+    ranges stay allowed. An IPv4-mapped IPv6 address is judged as the IPv4
+    it wraps.
+    """
+    try:
+        ip = ipaddress.ip_address(normalize_peer_ip(host))
+    except ValueError:
+        return False
+    if ip == _AWS_IPV6_METADATA:
+        return False
+    return not (ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_unspecified)
+
 
 _FLEET_NUMBERS = (
     "health_interval_s",
@@ -425,6 +452,9 @@ class Fleet:
         # What an admin told an unknown rental to load (intent.Approval), keyed by
         # normalized host. Process memory only; config.yaml is not written.
         self.approvals: dict[str, Approval] = {}
+        # A refused listing address, logged at warning once per provider,
+        # rental and host. The same report comes back every reconcile.
+        self._refused_addresses: set[tuple[str, str, str]] = set()
         # The last read of the LiteLLM deployments (llmao/proxy/deployments.py),
         # None until one; and the deployments in it no intent claims, with
         # their pass counts. Both set by update_litellm_deployments.
@@ -817,7 +847,9 @@ class Fleet:
             # come from. A Rental with no address or no map (a stopped pod)
             # says nothing; the last values stand until the report has them
             # again.
-            if rental.host:
+            if rental.host and not _is_dialable_host(rental.host):
+                self._note_refused_address(srv.host, rental)
+            elif rental.host:
                 srv.address = rental.host
             if rental.ports:
                 _set_public_port(srv, rental.ports, rental.provider.lower())
@@ -834,6 +866,25 @@ class Fleet:
                 )
                 srv.rental = rental
         return placed
+
+    def _note_refused_address(self, server: str, rental: Rental) -> None:
+        """Warn the first time a listing points at an address we will not dial.
+
+        run_rentals applies the same listing about once a minute. Repeating
+        the warning on every pass would bury it, so a repeat of the same
+        provider, rental and host is logged at debug.
+        """
+        seen = (rental.provider, rental.id, rental.host)
+        repeat = seen in self._refused_addresses
+        self._refused_addresses.add(seen)
+        _LOGGER.log(
+            logging.DEBUG if repeat else logging.WARNING,
+            "fleet: refusing an internal address for %s from %s %s: %r",
+            server,
+            rental.provider,
+            rental.id,
+            rental.host,
+        )
 
     # --- the servers hook ------------------------------------------------
 
@@ -936,7 +987,7 @@ class Fleet:
         self, client: httpx.AsyncClient, rental: Rental, host: str, now: float
     ) -> dict[int, VllmProbe]:
         """Probe each vLLM listen port a running rental publishes, by listen port; empty when nothing can be dialed."""
-        if not host or (rental.status and not rental.running):
+        if not host or not _is_dialable_host(host) or (rental.status and not rental.running):
             return {}
         out = {}
         for listen, public in rental.ports.items():
