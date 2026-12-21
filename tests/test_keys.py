@@ -26,7 +26,13 @@ import httpx
 import pytest
 from box import Box
 
-from llmao.proxy.client import BackendRequestError, BackendUnavailableError, KeyManager, LiteLLMTransport
+from llmao.proxy.client import (
+    BackendRequestError,
+    BackendUnavailableError,
+    KeyManager,
+    LiteLLMTransport,
+    _normalize_key_obj,
+)
 from tests.fake_transport import FakeTransport
 
 
@@ -169,3 +175,21 @@ def test_find_returns_nothing_when_there_are_no_keys():
     keys, fake = _paged(0)
     assert asyncio.run(keys.find()) == []
     assert len(fake.calls) == 1
+
+
+def _key_row(**extra):
+    return {"token": "tok1", "metadata": {"project": "airflow"}, "created_at": "2026-12-10T12:00:00Z", **extra}
+
+
+def test_a_key_that_has_only_been_created_has_not_been_used():
+    """updated_at is the row's write time, so a new key must not count as used."""
+    info = _normalize_key_obj(_key_row(updated_at="2026-12-10T12:00:00Z", last_refreshed_at="2026-12-10T12:00:00Z"))
+    assert info.last_used is None
+    assert info.created_at == "2026-12-10T12:00:00Z"
+
+
+def test_a_call_is_what_sets_last_used():
+    info = _normalize_key_obj(_key_row(last_used="2026-12-10T15:00:00Z", updated_at="2026-12-10T15:01:00Z"))
+    assert info.last_used == "2026-12-10T15:00:00Z"
+    info = _normalize_key_obj(_key_row(last_active="2026-12-10T16:00:00Z"))
+    assert info.last_used == "2026-12-10T16:00:00Z"
