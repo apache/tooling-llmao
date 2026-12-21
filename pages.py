@@ -394,6 +394,11 @@ def _key_rows(keys: list[KeyInfo], *, after_path: str = "/keys", used_by_token: 
     for k in keys:
         budget = k.max_budget
         budget_s = f"${budget:.4f}" if budget is not None else "—"
+        limits = (
+            (k.rpm_limit, "requests/min"),
+            (k.tpm_limit, "tokens/min"),
+            (k.max_parallel_requests, "concurrent"),
+        )
         rows.append(
             Box(
                 token_id=k.token_id,
@@ -409,6 +414,7 @@ def _key_rows(keys: list[KeyInfo], *, after_path: str = "/keys", used_by_token: 
                 created_by=k.user or "—",
                 spend=f"${k.spend:.6f}",
                 max_budget=budget_s,
+                rate_limits=" · ".join(f"{n:,} {unit}" for n, unit in limits if n is not None) or "—",
                 used_h=(fmt.tokens(used_by_token[k.token_id]) if k.token_id in used_by_token else "—"),
                 # <event>_at is the moment, <event>_ago the glance; the
                 # template shows a dash when there is no stamp.

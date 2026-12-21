@@ -101,6 +101,21 @@ def _paged(total_keys: int, *, send_total_pages: bool = True):
     return KeyManager(fake, _Teams(), _Tiers()), fake
 
 
+def test_find_reports_the_limits_on_each_key_even_after_its_tier_changed():
+    metadata = {"project": "tooling", "tier": "service"}
+    rows = [
+        {"token": "old", "metadata": metadata, "rpm_limit": 30, "tpm_limit": 90000, "max_parallel_requests": 2},
+        {"token": "partial", "metadata": metadata, "rpm_limit": 0, "tpm_limit": None},
+    ]
+    fake = FakeTransport(lambda call: {"keys": rows})
+    keys = KeyManager(fake, _Teams(), _Tiers())  # service now has 10 requests/min
+    old, partial = asyncio.run(keys.find())
+    assert (old.rpm_limit, old.tpm_limit, old.max_parallel_requests) == (30, 90000, 2)
+    assert (partial.rpm_limit, partial.tpm_limit, partial.max_parallel_requests) == (0, None, None)
+    assert [c.path for c in fake.calls] == ["key/list"]
+    assert fake.calls[0].params.return_full_object == "true"
+
+
 def test_find_walks_past_the_first_page():
     """revoke_key looks a key up through find, so a key on page 2 must be found.
 
