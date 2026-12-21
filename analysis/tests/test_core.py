@@ -109,6 +109,21 @@ def _record(
     )
 
 
+def test_the_store_directory_and_database_are_private(tmp_path):
+    """The directory is 0700 and the database file is 0600, whatever the umask was."""
+    directory = tmp_path / "analysis"
+    store = _core.Store(directory)
+    store.close()
+    assert (directory / "prompts.db").is_file()
+    if sys.platform != "win32":
+        assert oct(directory.stat().st_mode & 0o777) == "0o700"
+        assert oct((directory / "prompts.db").stat().st_mode & 0o777) == "0o600"
+        for suffix in ("-wal", "-shm"):
+            sidecar = directory / f"prompts.db{suffix}"
+            if sidecar.exists():
+                assert oct(sidecar.stat().st_mode & 0o777) == "0o600"
+
+
 def test_an_exemplar_is_re_picked_when_its_day_is_pruned(tmp_path):
     def write(day: str, *texts: str) -> None:
         lines = [json.dumps(_record(day, text=t)) for t in texts]
