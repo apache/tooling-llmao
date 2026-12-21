@@ -291,6 +291,9 @@ def page(*extra_exc, title: str = "llmao", category: str = "warning"):
                 # restart.
                 await quart.flash(str(e), category)
                 return quart.redirect(_safe_back())
+            # A redirect must leave its flash for the destination page.
+            if isinstance(data, quart.Response):
+                return data
             if data is None:
                 data = result
             data.flashes = _flash_rows()
@@ -1460,17 +1463,26 @@ async def project_overview(result, project: str):
     """
     ident = await current_identity(APP.cfg)
     status = await APP.seam.team_status(ident, project)
+    if status is None:
+        await flash_warning("Project not found.")
+        return quart.redirect("/projects")
+
     result.title = project
     result.project = project
     result.is_pmc = ezt.boolean(project in (ident.committees or []))
 
-    cap = getattr(status, "token_cap", 0) or 0
-    budget = status.max_budget or 0
+    cap = status.token_cap
+    days = status.token_window_days
+    result.window_h = fmt.plural(days, "day")
+    # LiteLLM resets the team's spend on its own schedule. Summing the
+    # member rows would measure just the rolling token window instead.
+    budget = status.max_budget
+    result.budget_duration = status.budget_duration
 
     # LiteLLM down is "unavailable", never a project with zero usage: a zero
     # is a claim about the project, and all we know is that we could not ask.
     try:
-        rows = await APP.seam.project_usage(ident, project)
+        rows = await APP.seam.project_usage(ident, project, days=days)
         usage_known = True
     except BackendUnavailableError:
         rows = []
@@ -1478,7 +1490,6 @@ async def project_overview(result, project: str):
     result.usage_unavailable = ezt.boolean(not usage_known)
 
     tokens = sum(r.tokens for r in rows)
-    spend = sum(r.spend for r in rows)
 
     result.tokens_h = fmt.tokens(tokens) if usage_known else "—"
     result.cap_h = fmt.tokens(cap) if cap else None
@@ -1488,9 +1499,9 @@ async def project_overview(result, project: str):
     # the dollars are what makes it comparable with commercial work.
     result.capacity_h = f"${tokens / 1_000_000 * CAPACITY_USD_PER_MTOK:,.2f}" if usage_known else "—"
 
-    result.spend_h = f"${spend:,.2f}" if usage_known else "—"
+    result.spend_h = f"${status.spend:,.2f}"
     result.budget_h = f"${budget:,.0f}" if budget else None
-    result.spend_pct = min(100, int(spend / budget * 100)) if budget and usage_known else 0
+    result.spend_pct = min(100, int(status.spend / budget * 100)) if budget else 0
 
     # An outstanding ask replaces the form: a second request while the first
     # is unanswered is noise for the admin and confusion for the PMC.
@@ -1507,7 +1518,7 @@ async def project_overview(result, project: str):
             is_service=ezt.boolean(r.is_service),
             tokens_h=fmt.tokens(r.tokens),
             spend_h=f"${r.spend:,.2f}",
-            keys=r.key_count,
+            key_count=r.key_count,
         )
         for r in rows
     ]

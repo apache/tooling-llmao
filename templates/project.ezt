@@ -19,24 +19,26 @@
       [if-any usage_unavailable]
       <p class="small text-warning-emphasis mb-2">
         <i class="bi bi-exclamation-triangle me-1" aria-hidden="true"></i>
-        Usage cannot be read right now: the gateway's admin API did not answer. The figures below are unknown, not zero.
+        Capacity usage and member activity are currently unavailable.
       </p>
       [end]
       <div class="d-flex justify-content-between align-items-baseline mb-1">
         <span class="fw-semibold">Capacity</span>
         <span class="small text-muted">
-          [tokens_h] tokens[if-any cap_h] of [cap_h][end] this week
+          [tokens_h] tokens[if-any cap_h] of [cap_h][end] over the last [window_h] (UTC)
           &middot; about [capacity_h]
         </span>
       </div>
       [if-any cap_h]
+      [if-any usage_unavailable][else]
       <div class="progress mb-2" style="height:8px" role="progressbar"
            aria-valuenow="[tokens_pct]" aria-valuemin="0" aria-valuemax="100"
            aria-label="Project capacity used">
         <div class="progress-bar" style="width:[tokens_pct]%"></div>
       </div>
+      [end]
       [else]
-      <p class="small text-muted mb-2">No weekly allocation set.</p>
+      <p class="small text-muted mb-2">No allocation set.</p>
       [end]
 
       [if-any is_pmc]
@@ -52,7 +54,7 @@
         <div class="col-auto">
           <input class="form-control form-control-sm" type="text"
                  name="token_cap" placeholder="e.g. 40000000"
-                 aria-label="Requested weekly tokens" style="width:11rem">
+                 aria-label="Requested tokens per [window_h]" style="width:11rem">
         </div>
         <div class="col">
           <input class="form-control form-control-sm" type="text"
@@ -71,7 +73,7 @@
       <div class="d-flex justify-content-between align-items-baseline mb-1">
         <span class="fw-semibold">Commercial budget</span>
         <span class="small text-muted">
-          [spend_h][if-any budget_h] of [budget_h][end]
+          [spend_h][if-any budget_h] of [budget_h] &middot; current [budget_duration] period[end]
         </span>
       </div>
       [if-any budget_h]
@@ -87,7 +89,7 @@
   </div>
 
   [if-any members]
-  <h2 class="h5 mb-2">Who is drawing</h2>
+  <h2 class="h5 mb-2">Who is drawing &middot; last [window_h] (UTC)</h2>
   <div class="table-responsive">
     <table class="table table-sm align-middle">
       <thead>
@@ -109,7 +111,7 @@
           </td>
           <td class="text-end font-monospace small">[members.tokens_h]</td>
           <td class="text-end font-monospace small">[members.spend_h]</td>
-          <td class="text-end small text-muted">[members.keys]</td>
+          <td class="text-end small text-muted">[members.key_count]</td>
         </tr>
         [end]
       </tbody>
@@ -117,11 +119,13 @@
   </div>
   <p class="text-muted small">
     Service keys appear as their own row rather than under whoever created
-    them, so these figures sum to the project total. Commercial spend is real
-    money; tokens on ASF-hosted models are a share of fleet capacity.
+    them. Commercial spend here covers the rolling token window, which can
+    differ from the active budget period above.
   </p>
   [else]
-  <p class="text-muted">No usage recorded this week.</p>
+  [if-any usage_unavailable][else]
+  <p class="text-muted">No usage recorded in the last [window_h] (UTC).</p>
+  [end]
   [end]
 
 </div>

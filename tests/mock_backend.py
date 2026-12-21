@@ -171,7 +171,7 @@ class MockBackend:
     async def allowance(self, user: str, *, tier: str | None = None):
         return Box(user=user, tier=tier)
 
-    async def usage(self, project: str | None) -> list[dict]:
+    async def usage(self, project: str | None, *, days: int = 7) -> list[dict]:
         rows = self._data.get("usage", [])
         if project is None:
             return list(rows)
