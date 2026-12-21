@@ -170,6 +170,8 @@ def test_capacity_page_renders_demand_beside_the_rentals():
         unpriced_hours=None,
         capacity_down=ezt.boolean(False),
         demand_down=ezt.boolean(False),
+        door_down=ezt.boolean(False),
+        door_rows=[],
         cards=cards,
         dormant=dormant,
         recommendations=[],
@@ -186,6 +188,20 @@ def test_capacity_page_renders_demand_beside_the_rentals():
         return buf.getvalue()
 
     out = render()
+    assert "Refused before reaching a model" not in out
+    marker = Box(door=dict(total=12, addresses=2, tokens=8, largest=10, errors={"AuthenticationError": 12}))
+    data.door_rows = pages.door_rows(
+        {"2026-10-25": marker, "2026-10-26": Box(), "2026-10-31": marker, "2026-11-01": marker}, today=day, days=7
+    )
+    assert [row.day for row in data.door_rows] == ["2026-11-01", "2026-10-31"]
+    out = render()
+    assert "Refused before reaching a model" in out
+    assert "AuthenticationError (12)" in out
+    assert "10 from one address" in out
+    data.door_rows = []
+    data.door_down = ezt.boolean(True)
+    assert "Daily refusal counts could not be read" in render()
+    data.door_down = ezt.boolean(False)
     # Demand with no hourly rows yet: the card has only the asked half.
     assert "What was asked of it" in out and "What it served" not in out
     assert "Gemma 4 26B" in out and ">gemma4-26b</code>" in out

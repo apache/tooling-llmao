@@ -54,7 +54,7 @@ import datetime as dt
 import json
 import logging
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
@@ -320,15 +320,19 @@ class CapacityStore:
                 continue
         return done
 
-    async def mark_demand_day(self, day: str, *, sources: list[str], rows: int, log: str = "off") -> None:
+    async def mark_demand_day(
+        self, day: str, *, sources: list[str], rows: int, log: str = "off", door: dict | None = None
+    ) -> None:
         """Record that `day` has been rolled up, by which fold, from which sources, into how many rows.
 
         `log` is what became of the prompt log side: "ok", "absent" (no
         file for the day), "failed" (the tool did not answer; tried again
         next run), or "off" (no log directory configured).
         """
-        marker = json.dumps(dict(version=FOLD_VERSION, sources=sources, rows=rows, log=log), sort_keys=True)
-        await self._memory.put(f"{DEMAND_DAY_PREFIX}{day}", marker)
+        marker = dict(version=FOLD_VERSION, sources=sources, rows=rows, log=log)
+        if door:
+            marker["door"] = door
+        await self._memory.put(f"{DEMAND_DAY_PREFIX}{day}", json.dumps(marker, sort_keys=True))
 
     async def clear_demand_day(self, day: dt.date) -> int:
         """Delete a day's demand rows, before it is rolled up again. The count."""
@@ -447,8 +451,9 @@ class CapacityPruner:
 # so a correction here reaches every stored day on the next run. 3 since
 # 2026-11-04: each project's share carries its own tools, refusals, prompt
 # lengths and latency, and the flat by_tool, refused and prompt_len at the
-# top are gone.
-FOLD_VERSION = 3
+# top are gone. Version 4 adds counts of requests refused before any
+# model was resolved to the day marker.
+FOLD_VERSION = 4
 
 
 def add_counts(
@@ -499,6 +504,35 @@ def _project_share(by_project: Box, project: str) -> Box:
             duration_p95_s=None,
         )
     return by_project[project]
+
+
+def door_refusals(day: dt.date, spend_rows: list) -> dict | None:
+    """Failures before a model was resolved. Only counts leave this fold."""
+    addresses = Counter()
+    tokens = set()
+    errors = Counter()
+    for row in spend_rows:
+        if row.get("model_group") or row.get("status") != "failure" or str(row.startTime)[:10] != day.isoformat():
+            continue
+        meta = row.get("metadata") or {}
+        if meta.get("user_api_key_team_alias") == prompt_log.HEALTH_CHECK_TEAM:
+            continue
+        if address := row.get("requester_ip_address"):
+            addresses[address] += 1
+        if token := row.get("api_key"):
+            tokens.add(token)
+        info = meta.get("error_information") or {}
+        name = info.get("error_class") if isinstance(info, dict) else None
+        errors[name if isinstance(name, str) and name else "unknown"] += 1
+    if not errors:
+        return None
+    return dict(
+        total=errors.total(),
+        addresses=len(addresses),
+        tokens=len(tokens),
+        largest=max(addresses.values(), default=0),
+        errors=dict(errors),
+    )
 
 
 def fold_demand(day: dt.date, spend_rows: list) -> list[Box]:
@@ -626,7 +660,10 @@ class DemandRollup:
 
     async def roll_up(self, day: dt.date) -> int:
         """One day: read from LiteLLM, fold, add the log's side, replace what the store had, mark it. The row count."""
-        rows = fold_demand(day, await self._metering.spend_log(day))
+        spend = await self._metering.spend_log(day)
+        rows = fold_demand(day, spend)
+        door = door_refusals(day, spend)
+        del spend
         log = "off" if self._log_dir is None else await self._fold_log(day, rows)
         # Cleared first: a row the new fold no longer produces (a model that
         # no longer counts) would otherwise outlive it under its old key.
@@ -634,7 +671,7 @@ class DemandRollup:
         for row in rows:
             await self._store.write_demand(row)
         sources = ["litellm", "log"] if log == "ok" else ["litellm"]
-        await self._store.mark_demand_day(day.isoformat(), sources=sources, rows=len(rows), log=log)
+        await self._store.mark_demand_day(day.isoformat(), sources=sources, rows=len(rows), log=log, door=door)
         return len(rows)
 
     async def _fold_log(self, day: dt.date, rows: list[Box]) -> str:

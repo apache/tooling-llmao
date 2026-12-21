@@ -1987,6 +1987,28 @@ def _request_rows(reqs) -> list:
 CAPACITY_PERIODS = (7, 30, 90)
 
 
+def door_rows(markers: dict[str, Box], *, today: dt.date, days: int) -> list[Box]:
+    """Closed days with failures before any model was resolved, newest first."""
+    rows = []
+    for offset in range(days):
+        day = (today - dt.timedelta(days=offset)).isoformat()
+        counts = markers.get(day, {}).get("door")
+        if not counts:
+            continue
+        rows.append(
+            Box(
+                day=day,
+                total=counts.total,
+                addresses=counts.addresses,
+                tokens=counts.tokens,
+                largest=counts.largest,
+                majority=ezt.boolean(counts.largest > 1 and counts.largest * 2 > counts.total),
+                errors=", ".join(f"{name} ({n})" for name, n in sorted(counts.errors.items())),
+            )
+        )
+    return rows
+
+
 @APP.get("/admin/capacity")
 @asfquart.auth.require(LlmaoRequirements.site_admin)
 @APP.use_template(TEMPLATES / "capacity.ezt")
@@ -2029,6 +2051,13 @@ async def admin_capacity(result):
         demand_rows = []
         result.demand_down = ezt.boolean(True)
     demand = summarise_demand(demand_rows, today=today, period_days=days)
+
+    try:
+        result.door_rows = door_rows(await APP.capacity.demand_days_done(), today=today, days=days)
+        result.door_down = ezt.boolean(False)
+    except BackendUnavailableError:
+        result.door_rows = []
+        result.door_down = ezt.boolean(True)
 
     # What the providers report now, to say which rentals have ended; None
     # until a provider has been read, which says nothing either way.

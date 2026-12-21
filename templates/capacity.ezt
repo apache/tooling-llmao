@@ -44,6 +44,31 @@
     [if-any demand_down]
     <div class="alert alert-warning small">The demand records could not be read from LiteLLM.</div>
     [end]
+    [if-any door_down]
+    <div class="alert alert-warning small">Daily refusal counts could not be read from LiteLLM.</div>
+    [end]
+    [if-any door_rows]
+    <details class="mb-4">
+      <summary>Refused before reaching a model</summary>
+      <p class="small text-muted">Closed UTC days with failures. Counts of distinct addresses and tokens exclude missing values.</p>
+      <div class="table-responsive">
+        <table class="table table-sm small">
+          <thead><tr><th>Day</th><th>Refusals</th><th>Addresses</th><th>Tokens</th><th>Error classes</th></tr></thead>
+          <tbody>
+          [for door_rows]
+          <tr>
+            <th scope="row">[door_rows.day]</th>
+            <td>[door_rows.total]</td>
+            <td>[door_rows.addresses] [if-any door_rows.majority]<span class="badge text-bg-warning">[door_rows.largest] from one address</span>[end]</td>
+            <td>[door_rows.tokens]</td>
+            <td>[door_rows.errors]</td>
+          </tr>
+          [end]
+          </tbody>
+        </table>
+      </div>
+    </details>
+    [end]
     [if-any cards]
     <div class="card mb-4 cap-advice">
       <div class="card-body">
