@@ -207,6 +207,17 @@ def _generate(name: str, data) -> str:
     return buf.getvalue()
 
 
+def test_copyable_examples_preserve_the_rendered_config():
+    doc = _pages().help_article("grok-build")
+    out = _generate("help.ezt", _frame(body=doc.html, guides=[]))
+    article = out.split("js-help-article", 1)[1]
+    blocks = re.findall(r"<pre[^>]*><code>(.*?)</code></pre>", article, re.S)
+    assert len(blocks) >= 2
+    config = tomllib.loads(html.unescape(blocks[0]))
+    assert all(model["api_key"] == "<your personal access token>" for model in config["model"].values())
+    assert blocks[1].startswith("grok --model ")
+
+
 def _steps(key=False, tool=False):
     """The home page's step state, as home_page() hands it to the template."""
     return dict(key_step_done=ezt.boolean(key), tool_step_done=ezt.boolean(tool))
