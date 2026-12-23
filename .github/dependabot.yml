@@ -50,16 +50,14 @@ updates:
     labels:
       - dependencies
       - python
-    ignore:
-      # litellm 1.106.0 imports mcp.types.CacheableResult, which no released
-      # mcp provides -- the same ceiling rai-governor hit. The pin here is
-      # also load-bearing beyond that: the MCP federation design is verified
-      # against 1.105.0 internals, so a bump is a review, not a bump.
-      # Redundant under lockfile-only, which cannot move an == pin; kept so
-      # the reason survives a change of strategy.
-      - dependency-name: litellm
-        versions:
-          - ">=1.106"
+    # litellm is pinned == in pyproject.toml on purpose: it is the production
+    # proxy, and a bump is a review, not a bump. Under lockfile-only that pin
+    # is a wall Dependabot never proposes past, security updates included, so
+    # no ignore entry is needed here. The signal to bump comes from BerriAI's
+    # own advisories (github.com/BerriAI/litellm/security/advisories); the
+    # Dependabot alert for one arrives only once GitHub's advisory database
+    # has reviewed it, which for the 18 December 2026 batch had not happened
+    # five days on.
 
   # supervisor, hash-pinned and vendored into the RunPod image. Separate from
   # the uv block above because it is a plain requirements.txt installed with
