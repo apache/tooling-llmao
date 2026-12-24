@@ -142,7 +142,7 @@ def test_terms_are_a_help_page_but_not_a_guide():
 def test_index_links_each_tool_page():
     help_dir = THIS_DIR / "docs" / "help"
     index = (help_dir / "index.md").read_text(encoding="utf-8")
-    for slug in ("claude-code", "codex", "grok-build", "pi"):
+    for slug in ("claude-code", "codex", "grok-build", "pi", "vscode"):
         assert f"/help/{slug}" in index
         assert (help_dir / f"{slug}.md").is_file()
     faq = (help_dir / "faq.md").read_text(encoding="utf-8")
@@ -322,6 +322,31 @@ def test_opencode_block_is_json_and_defaults_to_the_first_model():
     }
 
 
+def test_vscode_models_fit_the_serving_models_windows():
+    pages = _pages()
+    fleet = _fleet(serving=["qwen3-8b", "gemma4-26b"], down=["qwen3.5-9b"])
+    models = pages.help_models(_MODELS, fleet)
+    doc = pages.help_article("vscode", models=models)
+    entries = json.loads(_code_blocks(doc, "json")[0])
+    assert [entry["id"] for entry in entries] == ["gemma4-26b", "qwen3-8b"]
+    for entry, model in zip(entries, models, strict=True):
+        assert entry["url"] == "https://llm.apache.org/v1/messages"
+        assert entry["maxOutputTokens"] == model.output
+        assert entry["maxInputTokens"] + entry["maxOutputTokens"] == model.context
+        assert entry["vision"] is bool(model.vision)
+        assert entry["toolCalling"] is bool(model.tools)
+        assert "apiKey" not in entry
+
+
+def test_vscode_serializes_a_single_model_without_assuming_tool_support():
+    model = _models_named("qwen3.8-27b")[0]
+    model.name = 'Qwen "test" & preview'
+    doc = _pages().help_article("vscode", models=[model])
+    (entry,) = json.loads(_code_blocks(doc, "json")[0])
+    assert entry["name"] == model.name
+    assert entry["toolCalling"] is False
+
+
 def test_qwen_code_block_is_json_and_defaults_to_the_first_model():
     pages = _pages()
     models = pages.help_models(_MODELS, _fleet(serving=["qwen3-8b", "qwen3.5-9b"]))
@@ -342,7 +367,7 @@ def test_grok_build_block_is_toml_and_runs_the_first_model():
     assert "grok --model gemma4-26b" in html.unescape(doc.html)
 
 
-@pytest.mark.parametrize("slug", ["opencode", "qwen-code", "grok-build", "claude-code", "codex", "pi"])
+@pytest.mark.parametrize("slug", ["opencode", "qwen-code", "grok-build", "claude-code", "codex", "pi", "vscode"])
 def test_generated_pages_render_without_ezt_marks(slug):
     pages = _pages()
     doc = pages.help_article(slug, models=_all_models())

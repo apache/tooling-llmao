@@ -16,6 +16,7 @@ Point the tool at `https://llm.apache.org`. The endpoint follows the OpenAI API.
 * [[]OpenCode](/help/opencode)
 * [[]Pi](/help/pi)
 * [[]Qwen Code](/help/qwen-code)
+* [[]VS Code](/help/vscode)
 
 ## More tools
 
