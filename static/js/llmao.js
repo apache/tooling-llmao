@@ -62,6 +62,36 @@ document.addEventListener("DOMContentLoaded", function () {
     });
   }
 
+  // Keep controls outside the example so copying never includes the button.
+  document.querySelectorAll(".js-help-article pre > code").forEach(function (code) {
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-sm btn-outline-secondary mb-1";
+    button.textContent = "Copy";
+    var status = document.createElement("span");
+    status.className = "small ms-2";
+    status.setAttribute("role", "status");
+    code.parentElement.before(button, status);
+
+    button.addEventListener("click", async function () {
+      status.textContent = "";
+      try {
+        // The fenced block ends with a newline that could run a pasted command.
+        await navigator.clipboard.writeText(code.textContent.replace(/\n$/, ""));
+        status.textContent = "Copied";
+      } catch {
+        // Clipboard access can be denied or unavailable on a local HTTP site.
+        var selection = window.getSelection();
+        if (selection) {
+          selection.selectAllChildren(code);
+          status.textContent = "Example selected. Use your browser’s Copy command.";
+        } else {
+          status.textContent = "Select and copy the example manually.";
+        }
+      }
+    });
+  });
+
   document.querySelectorAll(".js-copy-model").forEach(function (btn) {
     btn.addEventListener("click", function () {
       var text = btn.getAttribute("data-copy") || "";

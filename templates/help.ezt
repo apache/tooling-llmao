@@ -15,7 +15,7 @@
         [end]
       </ul>
     </nav>
-    <div class="col-lg-9">
+    <div class="col-lg-9 js-help-article">
       [format "raw"][body][end]
     </div>
   </div>
