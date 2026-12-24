@@ -150,16 +150,17 @@ sudo ./llmao-watch --once                # two samples, one row set, exit
 Rates and interval timings, not cumulative counters:
 
 ```
-          run  wait     in/s   out/s   ttft   tpot     e2e    kv   hit  fin  pre
-   27B      8     1   39,958      46   0.80     21   109.0   62%   56%    1    0
+          run  wait     in/s   out/s   ttft   tpot    itl     e2e    kv   hit  fin  pre
+   27B      8     1   39,958      46   0.80     21     18   109.0   62%   56%    1    0
 ```
 
 `in/s` and `out/s` are deltas of `prompt_tokens_total` and
-`generation_tokens_total` over the interval. `ttft`, `tpot` (ms/token) and
-`e2e` are `_sum`/`_count` deltas of the histograms, so they are the mean over
-requests that **finished in that window** — a long call contributes nothing
-until it lands, then moves the mean a lot. Read the gauges per second and the
-timings over several rows.
+`generation_tokens_total` over the interval. Timings are means from histogram
+`_sum` and `_count` deltas. A request contributes to `ttft` at its first token,
+to `itl` (ms between tokens) as it generates, and to `tpot` (ms per output
+token, averaged over requests) and `e2e` when it finishes. Older engines that
+only publish token gaps show a dot for `tpot` and leave the CSV field
+`tpot_s` empty.
 
 Two things it shows that nothing else does:
 

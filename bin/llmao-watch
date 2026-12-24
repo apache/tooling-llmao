@@ -51,9 +51,9 @@ COLUMNS
   wait   requests queued behind them                          (gauge)
   in/s   prompt tokens read per second, this interval         (rate)
   out/s  tokens generated per second, this interval           (rate)
-  ttft   mean time to first token for requests that finished
-         in this interval, in seconds                         (interval mean)
-  tpot   mean time per output token, in milliseconds          (interval mean)
+  ttft   mean time to first token, in seconds                (interval mean)
+  tpot   mean ms per output token across finished requests    (interval mean)
+  itl    mean gap between successive tokens, in ms            (interval mean)
   e2e    mean end-to-end request latency, in seconds          (interval mean)
   kv     KV cache occupancy                                   (gauge)
   hit    prefix cache hit rate over the interval              (rate)
@@ -75,8 +75,8 @@ HOW TO READ IT
                                     usually the tunnel, not the GPU -- the
                                     public port changes on every recreate.
 
-Timings are interval means over requests that FINISHED in the window, so a
-long call contributes nothing until it lands and then moves the mean a lot.
+A long call contributes to itl as tokens arrive. Its tpot and e2e only
+enter the interval means when it finishes.
 At interval 1 they are noisy by construction; read the gauges per-second and
 the timings over several rows.
 """
@@ -208,7 +208,7 @@ def discover(spec: str | None, include_down: bool) -> tuple[list[tuple[str, str]
 
 HDR = (
     f"{'rental':>{LABEL_W}} {'run':>4} {'wait':>5} {'in/s':>8} {'out/s':>7} "
-    f"{'ttft':>6} {'tpot':>6} {'e2e':>7} {'kv':>5} {'hit':>5} "
+    f"{'ttft':>6} {'tpot':>6} {'itl':>6} {'e2e':>7} {'kv':>5} {'hit':>5} "
     f"{'fin':>4} {'pre':>4}"
 )
 
@@ -223,9 +223,9 @@ def _rate(cur: dict, prev: dict | None, key: str, dt: float) -> float | None:
 
 
 def _mean(cur: dict, prev: dict | None, key: str) -> float | None:
-    """Mean over requests that finished in the interval."""
+    """Mean over histogram observations added in this interval."""
     ks, kn = key + "_s", key + "_n"
-    if prev is None or ks not in cur or kn not in cur or ks not in prev:
+    if prev is None or ks not in cur or kn not in cur or ks not in prev or kn not in prev:
         return None
     dn = cur[kn] - prev[kn]
     ds = cur[ks] - prev[ks]
@@ -238,7 +238,7 @@ def render(label: str, cur: dict | None, prev: dict | None, dt: float) -> tuple[
     if cur is None:
         return (
             f"{label:>{LABEL_W}} {'—':>4} {'—':>5} {'—':>8} {'—':>7} "
-            f"{'—':>6} {'—':>6} {'—':>7} {'—':>5} {'—':>5} "
+            f"{'—':>6} {'—':>6} {'—':>6} {'—':>7} {'—':>5} {'—':>5} "
             f"{'—':>4} {'—':>4}"
         ), {}
 
@@ -250,6 +250,7 @@ def render(label: str, cur: dict | None, prev: dict | None, dt: float) -> tuple[
     tout = _rate(cur, prev, "out", dt)
     ttft = _mean(cur, prev, "ttft")
     tpot = _mean(cur, prev, "tpot")
+    itl = _mean(cur, prev, "itl" if "itl_s" in cur or "itl_n" in cur else "legacy_itl")
     e2e = _mean(cur, prev, "e2e")
 
     kv = cur.get("kv")
@@ -269,6 +270,7 @@ def render(label: str, cur: dict | None, prev: dict | None, dt: float) -> tuple[
         f"{('·' if tout is None else f'{tout:,.0f}'):>7} "
         f"{('·' if ttft is None else f'{ttft:.2f}'):>6} "
         f"{('·' if tpot is None else f'{tpot * 1000:.0f}'):>6} "
+        f"{('·' if itl is None else f'{itl * 1000:.0f}'):>6} "
         f"{('·' if e2e is None else f'{e2e:.1f}'):>7} "
         f"{kv_s:>5} {hit_s:>5} "
         f"{('·' if fin is None else f'{fin * dt:.0f}'):>4} "
@@ -300,7 +302,7 @@ def main() -> int:
     ap.add_argument("--no-clear", action="store_true", help="scroll instead of repainting; use when piping to a file")
     args = ap.parse_args()
 
-    rentals, source = discover(args.rentals, args.include_down)
+    rentals, source = discover(args.boxes, args.include_down)
     if not rentals:
         print(
             "llmao-watch: no rentals.\n"
