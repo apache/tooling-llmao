@@ -38,6 +38,11 @@ repos:
   rev: 0.12.2  # the same uv as CI (build.yml UV_VERSION), so both write the same lockfile revision
   hooks:
     - id: uv-lock
+- repo: https://github.com/tisonkun/ezt-lint
+  rev: v0.1.0
+  hooks:
+    - id: ezt-lint
+      args: [--base-format, html, --follow-includes, --strict]
 - repo: local
   hooks:
     # Over the whole tree rather than the staged files: the scripts with a uv
