@@ -58,7 +58,12 @@ THRESHOLDS = {
 def _cfg(hosts, models_path=EXAMPLE):
     return Box(
         {
-            "fleet": {"hosts": hosts, "key": "test-fleet-key", "vllm_api_salt": "test-vllm-salt", **FLEET_KNOBS},
+            "fleet": {
+                "hosts": hosts,
+                "key": "test-fleet-key-xxxxxxxxxxxxxxxxxx",
+                "vllm_api_salt": "test-vllm-salt-xxxxxxxxxxxxxxxxxx",
+                **FLEET_KNOBS,
+            },
             "models_path": str(models_path),
         }
     )
@@ -66,8 +71,8 @@ def _cfg(hosts, models_path=EXAMPLE):
 
 def test_example_primary_host():
     cfg = Box(yaml.safe_load(EXAMPLE_CFG.read_text(encoding="utf-8")))
-    cfg.fleet.key = "test-fleet-key"
-    cfg.fleet.vllm_api_salt = "test-vllm-salt"
+    cfg.fleet.key = "test-fleet-key-xxxxxxxxxxxxxxxxxx"
+    cfg.fleet.vllm_api_salt = "test-vllm-salt-xxxxxxxxxxxxxxxxxx"
     models = load_models(EXAMPLE)
     validate_fleet(cfg, models=models)
     payload = config_for_host("127.0.0.1", models=models, cfg=cfg)
@@ -495,7 +500,9 @@ def test_legacy_rentals_need_the_shared_key(legacy_pair):
     cfg.fleet.selfhost_api_key = "sk-shared"
     validate_fleet(cfg, models=models)
     assert vllm_api_key(cfg, host, port) == "sk-shared"
-    assert vllm_api_key(cfg, "203.0.113.101", port) == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", port)
+    assert vllm_api_key(cfg, "203.0.113.101", port) == derive_vllm_api_key(
+        "test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.101", port
+    )
     # A legacy pair on another port is no longer allowed: the last odd-port rental went in 2026-11.
     with pytest.raises(ValueError, match="not one of"):
         validate_fleet(_cfg({host: [["gemma4-26b", 10100]]}), models=models)
@@ -517,7 +524,7 @@ def test_the_bearer_is_minted_once_with_the_intent(legacy_pair):
     fleet = Fleet.from_cfg(cfg, models=models)
     legacy, other = fleet.deployments
     assert legacy.api_key == "sk-shared"
-    assert other.api_key == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8001)
+    assert other.api_key == derive_vllm_api_key("test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.101", 8001)
     assert vllm_api_key(cfg, "213.173.110.78", 8003) == "sk-shared"
 
 
@@ -632,7 +639,9 @@ def test_the_payload_carries_the_salt_hmac():
     cfg.fleet.selfhost_api_key = "sk-fleet"
     models = load_models(EXAMPLE)  # definitions carry no api_key
     payload = config_for_host("203.0.113.101", models=models, cfg=cfg)
-    assert payload["servers"][0]["api_key"] == derive_vllm_api_key("test-vllm-salt", "203.0.113.101", 8003)
+    assert payload["servers"][0]["api_key"] == derive_vllm_api_key(
+        "test-vllm-salt-xxxxxxxxxxxxxxxxxx", "203.0.113.101", 8003
+    )
     assert payload["servers"][0]["api_key"] != "sk-fleet"
 
 

@@ -145,8 +145,8 @@ def test_fetch_uses_the_webservice_user_and_password_as_basic_auth():
 def _cfg(hetzner_entry):
     fleet = {
         "hosts": {"203.0.113.30": [["gemma4-26b", 8001]]},
-        "key": "test-fleet-key",
-        "vllm_api_salt": "test-vllm-salt",
+        "key": "test-fleet-key-xxxxxxxxxxxxxxxxxx",
+        "vllm_api_salt": "test-vllm-salt-xxxxxxxxxxxxxxxxxx",
         **FLEET_KNOBS,
     }
     return Box({"fleet": fleet, "models_path": str(EXAMPLE), "providers": {"hetzner": hetzner_entry}})

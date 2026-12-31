@@ -45,7 +45,7 @@ def test_the_config_route_serves_members_and_approved_hosts_and_404s_a_stranger(
     """GET /vllm/config end to end: the fleet key, the claimed host, the fleet's approvals."""
     app = _app()
     cfg = _cfg({"203.0.113.101": [["gemma4-26b", 8001]]})
-    cfg.fleet.key = "test-fleet-key"
+    cfg.fleet.key = "test-fleet-key-xxxxxxxxxxxxxxxxxx"
     models = load_models(EXAMPLE)
     fleet = Fleet(cfg=cfg, deployments=[], models={m.model_name: m for m in models})
     fleet.approve_models("198.51.100.8", ["qwen3-8b"])
@@ -55,7 +55,7 @@ def test_the_config_route_serves_members_and_approved_hosts_and_404s_a_stranger(
     monkeypatch.setattr(app, "provisioning", fleet.provisioning, raising=False)
     client = app.test_client()
 
-    async def fetch(host, key="test-fleet-key"):
+    async def fetch(host, key="test-fleet-key-xxxxxxxxxxxxxxxxxx"):
         response = await client.get("/vllm/config", headers={"Authorization": f"Bearer {key}", HOST_HEADER: host})
         return response.status_code, await response.get_json()
 
